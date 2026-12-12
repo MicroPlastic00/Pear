@@ -15,7 +15,7 @@ mkdir -p "$app"
 cp guest/applink/Info.plist "$app/"
 # Built and signed outside the bundle, so codesign signs the file alone and binds no Info.plist.
 xcrun -sdk iphoneos clang -arch arm64 -miphoneos-version-min=15.0 -O1 -Wall -fobjc-arc \
-  -framework Foundation -framework UIKit guest/applink/main.m -o build/guest-applink/PearLink
+  -framework Foundation -framework UIKit -framework CoreGraphics guest/applink/main.m -o build/guest-applink/PearLink
 codesign -f -s - build/guest-applink/PearLink
 mv build/guest-applink/PearLink "$app/PearLink"
 ls -l "$app"
