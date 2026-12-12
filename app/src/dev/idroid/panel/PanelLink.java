@@ -135,6 +135,25 @@ final class PanelLink {
         hidKey(PAGE_CONSUMER, usage, down);
     }
 
+    /** When a Home was asked for before this link reached iOS (homeSoon); 0: none. */
+    private volatile long homeAt;
+
+    /**
+     * iOS's Home button, pressed and released: now, or as soon as this link reaches iOS if
+     * that is soon (HomeActivity.HOME_WITHIN_MS), else not at all, so a Home asked for while
+     * iOS boots does not come long after.
+     */
+    void homeSoon() {
+        synchronized (this) {
+            if (socket == null) {
+                homeAt = android.os.SystemClock.uptimeMillis();
+                return;
+            }
+        }
+        key(USAGE_HOME, true);
+        key(USAGE_HOME, false);
+    }
+
     /** Sends a HID key press/release on any usage page (0x07 keyboard, 0x0C consumer). */
     void hidKey(int page, int usage, boolean down) {
         send(packet(KEY).putInt(page).putInt(usage).putInt(down ? 1 : 0).putInt(0));
@@ -180,6 +199,12 @@ final class PanelLink {
                 // The pictures the GPU's host shows come as its buffers (DisplayLink), not here.
                 if (DisplayLink.LOADED) send(packet(NO_PICTURES).putInt(1).putInt(0).putInt(0).putInt(0));
                 sendRinger();
+                long home = homeAt;
+                homeAt = 0;
+                if (home != 0 && android.os.SystemClock.uptimeMillis() - home < HomeActivity.HOME_WITHIN_MS) {
+                    key(USAGE_HOME, true);
+                    key(USAGE_HOME, false);
+                }
                 listener.onConnection(this, true);
                 notified = true;
                 DataInputStream in = new DataInputStream(s.getInputStream());

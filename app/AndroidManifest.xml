@@ -20,17 +20,24 @@
     <!-- iOS's haptics (HapticLink). -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
-    <!-- Android apps on the iOS Home Screen (AppLinks): the settings list what a launcher shows. -->
+    <!-- Android apps on the iOS Home Screen (AppLinks): the settings list what a launcher shows.
+         The way out to Android's own home screen while Pear is the Home app (HomeActivity):
+         the Home apps, to find the system's. -->
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
         </intent>
     </queries>
 
     <application
         android:label="Pear"
         android:icon="@mipmap/ic_launcher"
+        android:appCategory="game"
         android:allowBackup="false"
         android:extractNativeLibs="true"
         android:enableOnBackInvokedCallback="true"
@@ -58,6 +65,26 @@
             android:theme="@style/Theme.Idroid"
             android:taskAffinity="dev.pear.panel.settings"
             android:screenOrientation="portrait" />
+        <!-- Pear as the phone's Home app, if the user makes it one: Android's Home brings
+             iOS's task back to the front with iOS's own Home pressed (HomeActivity). -->
+        <activity
+            android:name=".HomeActivity"
+            android:exported="true"
+            android:label="Pear"
+            android:theme="@style/Theme.Idroid"
+            android:launchMode="singleTask"
+            android:taskAffinity="dev.pear.panel.home"
+            android:stateNotNeeded="true"
+            android:clearTaskOnLaunch="true"
+            android:resumeWhilePausing="true"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
         <activity
             android:name=".SetupActivity"
             android:exported="false"

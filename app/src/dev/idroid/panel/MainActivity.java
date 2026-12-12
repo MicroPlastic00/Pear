@@ -138,6 +138,7 @@ public final class MainActivity extends Activity {
             return;
         }
         if (mac || !panel.showsIos()) {
+            HomeActivity.iosLeft = true;  // Pear as the Home app: this leaving is no Home to come back from
             moveTaskToBack(true);
         } else {
             link.key(PanelLink.USAGE_HOME, true);
@@ -401,6 +402,9 @@ public final class MainActivity extends Activity {
         super.onResume();
         resumed = true;
         mic.focus(hasWindowFocus() && !isInPictureInPictureMode());
+        HomeActivity.reached(this);
+        // Android's Home, with Pear as the Home app (HomeActivity): iOS's Home too.
+        if (HomeActivity.takeHome() && !mac && link != null) link.homeSoon();
         if (panel != null && !isInPictureInPictureMode()) openCameraLink();
         updatePip();
         WindowBrightness.apply(this);

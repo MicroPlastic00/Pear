@@ -209,4 +209,18 @@
     <string name="exit_launch">内核启动失败</string>
     <string name="exit_status">客体运行 %1$d 秒后退出（状态码 %2$d）\n最后的日志类别（可能无关）— %3$s</string>
     <string-array name="exit_categories"><item>未知</item><item>客体断点</item><item>内核错误</item><item>异常中止</item><item>进程退出</item></string-array>
+    <!-- Pear 作为主屏幕应用（HomeActivity） -->
+    <string name="home_group">主屏幕应用</string>
+    <string name="home_app">将 Pear 设为主屏幕应用</string>
+    <string name="home_app_on">已开启：Android 的主屏幕手势和按钮回到 iOS 主屏幕</string>
+    <string name="home_app_off">已关闭：Android 的主屏幕回到 Android 自己的桌面</string>
+    <string name="home_android">Android 桌面</string>
+    <string name="home_footer">作为主屏幕应用，手机回到主屏幕即回到 iOS。Android 自己的桌面随时可从这里和一条静默通知打开。</string>
+    <string name="home_left">iOS 在后台。</string>
+    <string name="home_loop">iOS 反复关闭。请重新打开，或前往 Android 桌面。</string>
+    <string name="home_open_ios">打开 iOS</string>
+    <string name="home_choose">选择主屏幕应用</string>
+    <string name="home_channel">主屏幕应用</string>
+    <string name="home_note_title">Pear 是主屏幕应用</string>
+    <string name="home_note_text">点按打开 Android 桌面</string>
 </resources>

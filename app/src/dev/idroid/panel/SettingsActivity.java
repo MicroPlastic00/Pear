@@ -57,6 +57,21 @@ public final class SettingsActivity extends Activity {
     protected void onActivityResult(int request, int result, android.content.Intent data) {
         super.onActivityResult(request, result, data);
         InstallActivity.picked(this, request, result, data);
+        if (request == HomeActivity.REQUEST_HOME) {
+            HomeActivity.notifyWayOut(this);
+            if (page == Page.MAIN) render();
+        }
+    }
+
+    /** The Home row: the notification's permission first (the way out it posts), then the choice. */
+    private void chooseHome() {
+        if (Build.VERSION.SDK_INT >= 33 && !HomeActivity.isHome(this)
+                && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[] {android.Manifest.permission.POST_NOTIFICATIONS}, HomeActivity.REQUEST_HOME);
+            return;
+        }
+        HomeActivity.chooseHome(this);
     }
 
     @Override
@@ -164,6 +179,7 @@ public final class SettingsActivity extends Activity {
             MicLink.toggle(this, results.length > 0 && results[0] == 0);
             render();
         }
+        if (request == HomeActivity.REQUEST_HOME) HomeActivity.chooseHome(this);  // granted or not
     }
 
     private void main() {
@@ -203,6 +219,17 @@ public final class SettingsActivity extends Activity {
                         BatteryLink.setWatchOnCharger(this, checked);
                         button.post(this::render);
                     });
+        }
+        if (current.ios() && current != Device.WATCH && Build.VERSION.SDK_INT >= 29) {
+            // Pear as the phone's Home app (HomeActivity), and the way back to Android's own.
+            HomeActivity.notifyWayOut(this);
+            boolean home = HomeActivity.isHome(this);
+            LinearLayout h = group(getString(R.string.home_group));
+            row(h, getString(R.string.home_app), getString(home ? R.string.home_app_on : R.string.home_app_off),
+                    v -> chooseHome());
+            android.content.Intent android = HomeActivity.androidHome(this);
+            if (android != null) row(h, getString(R.string.home_android), null, v -> startActivity(android));
+            ui.footer(h, getString(R.string.home_footer));
         }
         if (Device.current(this) == Device.PHONE) {
             android.content.SharedPreferences prefs = getSharedPreferences(PhoneDisplay.PREFS, MODE_PRIVATE);

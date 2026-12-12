@@ -212,4 +212,18 @@
     <string name="exit_launch">Kernel launch failed</string>
     <string name="exit_status">Guest exited after %1$d s (status %2$d)\nLast log category (may be unrelated) — %3$s</string>
     <string-array name="exit_categories"><item>unknown</item><item>guest breakpoint</item><item>panic</item><item>abort</item><item>exit</item></string-array>
+    <!-- Pear as the Home app (HomeActivity) -->
+    <string name="home_group">Home app</string>
+    <string name="home_app">Pear as the Home app</string>
+    <string name="home_app_on">On: Android\'s Home gesture and button go to iOS\'s Home Screen</string>
+    <string name="home_app_off">Off: Android\'s Home goes to Android\'s own home screen</string>
+    <string name="home_android">Android home screen</string>
+    <string name="home_footer">As the Home app, Pear is where the phone goes Home: iOS. Android\'s own home screen stays a tap away, here and in a silent notification.</string>
+    <string name="home_left">iOS is in the background.</string>
+    <string name="home_loop">iOS keeps closing. Open it again, or go to Android\'s home screen.</string>
+    <string name="home_open_ios">Open iOS</string>
+    <string name="home_choose">Choose Home app</string>
+    <string name="home_channel">Home app</string>
+    <string name="home_note_title">Pear is the Home app</string>
+    <string name="home_note_text">Tap for Android\'s home screen</string>
 </resources>
