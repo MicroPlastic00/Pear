@@ -15,7 +15,7 @@ import (
 // Bump whenever launchdDisabledLabels, launchdDisabledAppExtensions, or
 // launchdCoreKeepLabels changes so existing roots automatically re-prune from
 // launchd.plist.orig on the next `fwprep data`.
-const launchdPruneVersion = "p1-2-v11\n"
+const launchdPruneVersion = "p1-2-v11-pear1\n"
 
 // Daemons disabled in /private/var/db/com.apple.xpc.launchd/disabled.plist and removed
 // from /System/Library/xpc/launchd.plist. Covers hardware drivers absent on Android,
@@ -135,11 +135,9 @@ var launchdDisabledLabels = []string{
 	"com.apple.homed",
 	"com.apple.ThreadCommissionerService",
 
-	// Siri / Speech / AI / MicroLocation / AppIntents.
-	"com.apple.sirittsd",
-	"com.apple.corespeechd",
+	// Siri / Speech / AI / MicroLocation / AppIntents (Pear keeps Siri's on-device daemons:
+	// see launchdReenabledLabels).
 	"com.apple.generativeexperiencesd",
-	"com.apple.siriactionsd",
 	"com.apple.ospredictiond",
 	"com.apple.intelligentroutingd",
 	"com.apple.milod",
@@ -282,7 +280,14 @@ var launchdDisabledLabels = []string{
 //	shows nothing, and an app's activity never shows on the Lock Screen.
 //	com.apple.photoanalysisd: the Photos widget asks it for featured photos and memories.
 //	Without this on-demand service the widget stays on its gray placeholder.
+//	com.apple.corespeechd, com.apple.sirittsd, com.apple.siriactionsd (Pear): Siri's
+//	on-device side, speech capture and recognition, its voice, and the actions it runs
+//	locally (timers, opening apps), for offline requests and dictation with the microphone.
+//	On demand only, like the rest: they lose RunAtLoad in the cache.
 var launchdReenabledLabels = []string{
+	"com.apple.corespeechd",
+	"com.apple.sirittsd",
+	"com.apple.siriactionsd",
 	"com.apple.videocodecd",
 	"com.apple.nanoregistryd",
 	"com.apple.nanoregistrylaunchd",
