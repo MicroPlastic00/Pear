@@ -15,7 +15,7 @@ import (
 // Bump whenever launchdDisabledLabels, launchdDisabledAppExtensions, or
 // launchdCoreKeepLabels changes so existing roots automatically re-prune from
 // launchd.plist.orig on the next `fwprep data`.
-const launchdPruneVersion = "p1-2-v11-pear1\n"
+const launchdPruneVersion = "p1-2-v11-pear2\n"
 
 // Daemons disabled in /private/var/db/com.apple.xpc.launchd/disabled.plist and removed
 // from /System/Library/xpc/launchd.plist. Covers hardware drivers absent on Android,
@@ -215,7 +215,6 @@ var launchdDisabledLabels = []string{
 	"com.apple.bluetoothuserd",
 	"com.apple.wifip2pd",
 	"com.apple.MobileInternetSharing",
-	"com.apple.mobileassetd",
 	"com.apple.analyticsd",
 	"com.apple.privacyaccountingd",
 	"com.apple.batteryintelligenced",
@@ -284,7 +283,11 @@ var launchdDisabledLabels = []string{
 //	on-device side, speech capture and recognition, its voice, and the actions it runs
 //	locally (timers, opening apps), for offline requests and dictation with the microphone.
 //	On demand only, like the rest: they lose RunAtLoad in the cache.
+//	com.apple.mobileassetd (Pear): MobileAsset's downloads from Apple's public asset CDN. The
+//	speech recognition models that offline dictation and on-device Siri need are assets that
+//	are not preinstalled: without it a locale's Offline Dictation Status stays not Installed.
 var launchdReenabledLabels = []string{
+	"com.apple.mobileassetd",
 	"com.apple.corespeechd",
 	"com.apple.sirittsd",
 	"com.apple.siriactionsd",
