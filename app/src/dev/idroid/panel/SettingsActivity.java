@@ -26,7 +26,7 @@ import java.io.InputStream;
  * own (AndroidManifest.xml), so that opening it leaves iOS's where it is.
  */
 public final class SettingsActivity extends Activity {
-    private enum Page { MAIN, ABOUT, LICENSES, TEXT }
+    private enum Page { MAIN, ABOUT, LICENSES, TEXT, APPS }
 
     private Ui ui;
     private int WHITE, GREY, GREEN, RED;  // the palette (Ui), under the names the code reads
@@ -151,6 +151,7 @@ public final class SettingsActivity extends Activity {
             case ABOUT: about(); break;
             case LICENSES: licenses(); break;
             case TEXT: text(); break;
+            case APPS: apps(); break;
         }
     }
 
@@ -251,6 +252,8 @@ public final class SettingsActivity extends Activity {
                         MicLink.toggle(this, checked);
                         button.post(this::render);
                     });
+            if (hasAsset("applink/Payload/PearLink.app/PearLink"))
+                row(guest, getString(R.string.applinks_title), getString(R.string.applinks_detail), v -> go(Page.APPS));
         }
         g = group(null);
         row(g, getString(R.string.settings_feedback), getString(R.string.settings_feedback_detail), v -> feedback());
@@ -317,6 +320,28 @@ public final class SettingsActivity extends Activity {
             hint = getString(R.string.phone_next_boot);
             render();
         });
+    }
+
+    /** Android apps on the iOS Home Screen (AppLinks): a switch an app. */
+    private void apps() {
+        title.setText(R.string.applinks_title);
+        paragraph(getString(R.string.applinks_about));
+        java.util.Set<String> on = AppLinks.chosen(this);
+        java.util.List<AppLinks.App> apps = AppLinks.launchable(this);
+        LinearLayout g = group(null);
+        if (apps.isEmpty()) label(g, getString(R.string.applinks_none), 15, GREY).setPadding(dp(16), dp(14), dp(16), dp(14));
+        for (AppLinks.App app : apps) {
+            ui.switchRow(g, app.label, app.pkg, on.contains(app.pkg), (button, checked) -> {
+                if (checked) {
+                    AppLinks.add(this, app);
+                } else {
+                    AppLinks.remove(this, app.pkg);
+                    android.widget.Toast.makeText(this, getString(R.string.applinks_removed, app.label),
+                            android.widget.Toast.LENGTH_LONG).show();
+                }
+            });
+        }
+        ui.footer(g, getString(R.string.applinks_footer));
     }
 
     private void about() {

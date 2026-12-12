@@ -145,6 +145,14 @@ if [ -d build/guest-installer/clip ]; then
   cp -R build/guest-installer/clip/Payload "$O/assets/clip/"
   (cd "$O" && zip -q -r base.apk assets/clip)
 fi
+# The Android app launcher Pear copies per Android app on the Home Screen (AppLinks).
+if [ -d build/guest-applink/Payload ]; then
+  mkdir -p "$O/assets/applink"
+  cp -R build/guest-applink/Payload "$O/assets/applink/"
+  (cd "$O" && zip -q -r base.apk assets/applink)
+else
+  echo "build-apk.sh: no build/guest-applink: no Android apps on the iOS Home Screen"
+fi
 # The app's own license, for the settings' license page.
 mkdir -p "$O/assets" && cp LICENSE "$O/assets/LICENSE"
 (cd "$O" && zip -q base.apk assets/LICENSE)

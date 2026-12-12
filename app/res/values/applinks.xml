@@ -1,0 +1,11 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<resources>
+    <string name="applinks_title">Android apps in iOS</string>
+    <string name="applinks_detail">Put Android apps on the iOS Home Screen</string>
+    <string name="applinks_about">Each app switched on here gets an icon on the iOS Home Screen. Tapping it opens the Android app; switch back to Pear to return to iOS. The icons only open the Android apps: nothing of them runs in iOS.</string>
+    <string name="applinks_footer">Switching an app on again updates its icon. Switched off, its icon stops working: touch and hold it in iOS to remove it.</string>
+    <string name="applinks_none">No Android apps to show.</string>
+    <string name="applinks_pending">Adding %1$s to the iOS Home Screen…</string>
+    <string name="applinks_failed">Could not add %1$s to iOS.</string>
+    <string name="applinks_removed">%1$s is off. Touch and hold its icon in iOS to remove it.</string>
+</resources>

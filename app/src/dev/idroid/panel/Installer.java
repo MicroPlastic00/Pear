@@ -147,21 +147,34 @@ final class Installer {
     }
 
     static void installClip(Context context) {
+        // No job record: Clip is bundled with the app and keeps the guest's error alerts.
+        installAsset(context, "assets/clip/", null, context.getString(R.string.clip_pending),
+                context.getString(R.string.clip_failed));
+    }
+
+    /** Changes a staged copy of a bundled app (its Payload/ under `stage`) before iOS sees it. */
+    interface Edit {
+        void apply(File stage) throws IOException;
+    }
+
+    /** One of the APK's own app bundles (assets/DIR/Payload/...) into iOS, changed by `edit` if given. */
+    static void installAsset(Context context, String assets, Edit edit, String pending, String failed) {
         Context c = context.getApplicationContext();
         worker.execute(() -> {
             File inbox = new InstallJobs(Device.PHONE.home(c)).inbox;
             // Use the IPA worker's staging names so recovery can reclaim interrupted copies.
-            // No job record: Clip is bundled with the app and keeps the guest's error alerts.
             File entry = new File(inbox, InstallJobs.newId());
             File stage = new File(entry + ".part");
             try {
-                if (GuestFiles.copy(c, "assets/clip/", stage) < 2 || !stage.renameTo(entry))
-                    throw new IOException("Could not stage Clip");
+                if (GuestFiles.copy(c, assets, stage) < 2) throw new IOException("Could not stage " + assets);
+                if (edit != null) edit.apply(stage);
+                if (!stage.renameTo(entry)) throw new IOException("Could not publish " + assets);
                 wake(new File(inbox, ".wake"));
-                toast(c, c.getString(R.string.clip_pending));
-            } catch (IOException e) {
+                toast(c, pending);
+            } catch (IOException | RuntimeException e) {
+                Log.w(TAG, "Cannot install " + assets, e);
                 InstallJobs.deletePart(stage);
-                toast(c, c.getString(R.string.clip_failed));
+                toast(c, failed);
             }
         });
     }

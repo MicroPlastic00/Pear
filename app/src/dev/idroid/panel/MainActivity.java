@@ -37,6 +37,7 @@ public final class MainActivity extends Activity {
     private PanelView panel;
     private GuestQuickActions quickActions;
     private HomeReady homeReady;
+    private AppLinks.Server appLinks;  // the iOS icons of Android apps, while in front
     private boolean watch;
     private boolean mac;
     private MacControls macControls;
@@ -438,6 +439,8 @@ public final class MainActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
+        appLinks = new AppLinks.Server(this);
+        appLinks.start();
         final android.content.Context app = getApplicationContext();
         final PanelLink startLink = link;
         final AudioLink startSound = new AudioLink();
@@ -581,6 +584,7 @@ public final class MainActivity extends Activity {
         if (sound != null) sound.stop();
         link.stop();
         if (homeReady != null) homeReady.stop();
+        if (appLinks != null) { appLinks.stop(); appLinks = null; }
         link = new PanelLink(panel, this);
         panel.setLink(link);
         super.onStop();
