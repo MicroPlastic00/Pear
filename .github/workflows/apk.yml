@@ -30,7 +30,7 @@ permissions:
 jobs:
   build:
     runs-on: xcode-27
-    timeout-minutes: 120
+    timeout-minutes: 300   # Pear: a fork starts with none of the kept builds (caches)
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       # The library takes the metallibs committed in reims-vgpu's working copy, as a Linux host

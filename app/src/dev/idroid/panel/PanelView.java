@@ -701,7 +701,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private float iosShown(long now) {
         if (!up(now)) {
             splashFade = 0;
-            if (splashStart == 0 && now - downSince >= SPLASH_AFTER_MS) splashStart = now;
+            if (!Pear.IOS_BOOT_SCREEN && splashStart == 0 && now - downSince >= SPLASH_AFTER_MS) splashStart = now;
         } else if (splashStart != 0) {
             if (splashFade == 0 && homeShown(now) && now - splashStart >= (long) (BootAnimation.INTRO * 1000))
                 splashFade = now;
@@ -731,7 +731,11 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     /** iosShown without moving anything on. Holds lock. */
     private float shown(long now) {
-        if (splashStart == 0) return up(now) ? 1 : 0;  // not yet started: black
+        if (splashStart == 0) {
+            // Not yet started: black. Pear: iOS's own boot screen as soon as iOS draws one.
+            boolean drawing = Pear.IOS_BOOT_SCREEN && connected && DisplayLink.frames() + linkFrames > 0;
+            return up(now) || drawing ? 1 : 0;
+        }
         return splashFade == 0 ? 0 : Math.min(1, (float) (now - splashFade) / SPLASH_FADE_MS);
     }
 

@@ -1,24 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Written by tools/gen_logo.py: the picture the boot animation ends on, in its colours. -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Pear's launcher icon: a pear with its stem and a leaf, inside the adaptive icon's safe circle. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <group
-        android:translateX="54"
-        android:translateY="63.12"
-        android:scaleX="0.24"
-        android:scaleY="0.24">
-        <path android:strokeColor="#3DDC84" android:strokeWidth="8.4" android:strokeLineCap="round" android:pathData="M-40,-119L-56.4,-149.9M40,-119L56.4,-149.9" />
-        <path android:fillColor="#3DDC84" android:pathData="M-84,-52A84,84 0 0 1 84,-52Z" />
-        <path android:fillColor="#F5F5F7" android:pathData="M-45.8,-90A8.8,8.8 0 1 0 -28.2,-90A8.8,8.8 0 1 0 -45.8,-90ZM28.2,-90A8.8,8.8 0 1 0 45.8,-90A8.8,8.8 0 1 0 28.2,-90Z" />
-        <path android:fillColor="#3DDC84" android:pathData="M-84,-44L84,-44L84,40A34,34 0 0 1 50,74L-50,74A34,34 0 0 1 -84,40Z" />
-        <path android:fillColor="#3DDC84" android:pathData="M-116,-32A12,12 0 0 1 -92,-32L-92,28A12,12 0 0 1 -116,28ZM92,-32A12,12 0 0 1 116,-32L116,28A12,12 0 0 1 92,28Z" />
-        <group android:translateX="0" android:translateY="22" android:scaleX="0.47" android:scaleY="0.47">
-            <path android:fillColor="#F5F5F7" android:pathData="M0,-58C14,-58 22,-84 48,-84C80,-84 100,-52 100,-10C100,38 72,96 40,96C26,96 14,88 0,88C-14,88 -26,96 -40,96C-64.58,96 -86.79,61.79 -95.78,24.17A38,38 0 0 0 -96.08,-40.36C-88.78,-66.48 -71.68,-84 -48,-84C-22,-84 -14,-58 0,-58Z" />
-            <path android:fillColor="#F5F5F7" android:pathData="M-4,-52C-5,-80 -11,-98 -21,-110L-10,-117C0,-100 5,-80 5,-52Z" />
-            <path android:fillColor="#F5F5F7" android:pathData="M-1,-86C8,-106 32,-117 50,-113C43,-96 23,-80 -1,-86Z" />
-        </group>
-    </group>
+    <path android:strokeColor="#7A5230" android:strokeWidth="2.6" android:strokeLineCap="round"
+        android:pathData="M54,34C54,29.5 55.2,26.2 57.6,23.6" />
+    <path android:fillColor="#5FAE3E"
+        android:pathData="M56.8,27.6C60.4,21.6 66.6,20.8 70.6,23.8C67,28.4 61,29.8 56.8,27.6Z" />
+    <path android:fillColor="#C8DE5A"
+        android:pathData="M54,32.5C47.6,32.5 44.6,38.2 44.6,44.8C44.6,51 38.6,55.2 36.4,63.2C33.4,74.4 41.4,84.5 54,84.5C66.6,84.5 74.6,74.4 71.6,63.2C69.4,55.2 63.4,51 63.4,44.8C63.4,38.2 60.4,32.5 54,32.5Z" />
+    <path android:fillColor="#FFFFFF" android:fillAlpha="0.32"
+        android:pathData="M42.2,69.5C40.6,63.4 43.4,57.8 47.4,55.6C45.4,60.4 44.4,64.6 45,70.4C44.6,72.2 42.8,71.8 42.2,69.5Z" />
 </vector>
