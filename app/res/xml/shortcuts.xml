@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The launcher's menu on the app's icon (a long press): the settings (SettingsActivity). -->
+<!-- The launcher's menu on the app's icon (a long press): the settings (SettingsActivity).
+     targetPackage is the installed application id (Pear's: scripts/build-apk.sh APP_ID), which
+     aapt2's rename does not reach in resource XML; the class keeps the Java package. -->
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <shortcut
         android:shortcutId="settings"
@@ -9,7 +11,7 @@
         android:shortcutLongLabel="@string/settings_title">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="dev.idroid.panel"
+            android:targetPackage="dev.pear.panel"
             android:targetClass="dev.idroid.panel.SettingsActivity" />
     </shortcut>
 </shortcuts>
