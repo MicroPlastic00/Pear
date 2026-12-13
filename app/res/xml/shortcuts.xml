@@ -22,7 +22,7 @@
         android:shortcutLongLabel="@string/assistant_name">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="dev.idroid.panel"
+            android:targetPackage="dev.pear.panel"
             android:targetClass="dev.idroid.panel.AssistActivity" />
     </shortcut>
 </shortcuts>
