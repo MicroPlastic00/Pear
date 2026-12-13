@@ -36,6 +36,9 @@ public final class MainActivity extends Activity {
     private volatile long guestAt;   // when iOS's last came
     private PanelView panel;
     private GuestQuickActions quickActions;
+    /** Spoken requests for iOS (PearAssistant), on a phone. */
+    private PearAssistant assistant;
+    private boolean pendingAssistant;
     private HomeReady homeReady;
     private AppLinks.Server appLinks;  // the iOS icons of Android apps, while in front
     private boolean watch;
@@ -111,6 +114,7 @@ public final class MainActivity extends Activity {
         if (!watch) Installer.recover(this);
         if (savedInstanceState == null) Installer.handle(this, getIntent());  // IPA files (InstallActivity)
         if (device == Device.PHONE) quickActions = new GuestQuickActions(this);
+        if (device == Device.PHONE) assistant = new PearAssistant(this);
         if (savedInstanceState == null) handleQuickActions(getIntent());
         UpdateCheck.onLaunch(this);  // a newer release on GitHub: offered in a dialog
     }
@@ -124,12 +128,24 @@ public final class MainActivity extends Activity {
     }
 
     private void handleQuickActions(android.content.Intent intent) {
+        if (assistant != null && PearAssistant.ACTION.equals(intent.getAction())) {
+            if (hasWindowFocus()) assistant.start();
+            else pendingAssistant = true;
+            return;
+        }
         if (quickActions == null || !GuestQuickActions.ACTION.equals(intent.getAction())) return;
         if (hasWindowFocus()) quickActions.show();
         else pendingQuickActions = true;
     }
 
     private boolean pendingQuickActions;
+
+    /** Pear Assistant listens (the quick actions' button, iOS's Assistant icon). */
+    void startAssistant() {
+        if (assistant == null) return;
+        if (hasWindowFocus()) assistant.start();
+        else pendingAssistant = true;
+    }
 
     /** A completed back with no left-edge gesture closes macOS IME, takes iOS Home, or leaves the app. */
     private void backWithoutGesture() {
@@ -419,6 +435,8 @@ public final class MainActivity extends Activity {
         mic.focus(false);
         pendingQuickActions = false;
         if (quickActions != null) quickActions.close();
+        pendingAssistant = false;
+        if (assistant != null) assistant.close(false);
         super.onPause();
     }
 
@@ -432,6 +450,10 @@ public final class MainActivity extends Activity {
             if (pendingQuickActions) {
                 pendingQuickActions = false;
                 quickActions.show();
+            }
+            if (pendingAssistant) {
+                pendingAssistant = false;
+                assistant.start();
             }
             applyImmersiveMode();
         } else {
@@ -549,6 +571,8 @@ public final class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(request, permissions, results);
+        if (request == PearAssistant.REQUEST && assistant != null)
+            assistant.permissionResult(results.length != 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED);
         if (request == CameraLink.REQUEST && camera != null)
             camera.permissionResult(results.length != 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED);
     }
@@ -574,6 +598,12 @@ public final class MainActivity extends Activity {
         if (step > maxVolume) step = maxVolume;
         if (audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) != step)
             audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, step, 0);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (assistant != null) assistant.release();
+        super.onDestroy();
     }
 
     @Override

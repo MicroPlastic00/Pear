@@ -56,6 +56,8 @@ import java.util.concurrent.TimeUnit;
  */
 final class AppLinks {
     static final int PORT = 27047;
+    /** What Pear Assistant's iOS icon asks for: no Android package has a colon. */
+    static final String ASSISTANT = ":assistant";
     private static final String TAG = "Pear";
     private static final String PREFS = "applinks", TOKEN = "token", PACKAGES = "packages";
     private static final String BUNDLE = "Payload/PearLink.app/";
@@ -121,18 +123,31 @@ final class AppLinks {
     /** Puts the app's icon on the iOS Home Screen (again, if it is there: with its icon now). */
     static void add(Context context, App app) {
         Context c = context.getApplicationContext();
-        choose(c, app.pkg, true);
+        install(c, app.pkg, app.label, bundleId(app.pkg), app.info.loadIcon(c.getPackageManager()));
+    }
+
+    /**
+     * Pear Assistant's icon on the iOS Home Screen: the same launcher, which asks for
+     * {@link #ASSISTANT} instead of a package; the panel then listens (PearAssistant).
+     */
+    static void addAssistant(Context context) {
+        Context c = context.getApplicationContext();
+        install(c, ASSISTANT, c.getString(R.string.assistant_short), "dev.pear.assistant",
+                new android.graphics.drawable.BitmapDrawable(c.getResources(), AssistantOrb.icon(c, 180)));
+    }
+
+    private static void install(Context c, String pkg, String label, String bundleId, Drawable icon) {
+        choose(c, pkg, true);
         String token = token(c);
-        Drawable icon = app.info.loadIcon(c.getPackageManager());
         byte[] icon2x = png(icon, 120), icon3x = png(icon, 180);  // 60 pt, an iPhone's @2x and @3x
-        String name = app.label.replaceAll("\\s+", " ");
+        String name = label.replaceAll("\\s+", " ");
         Installer.installAsset(c, "assets/applink/", stage -> {
             File bundle = new File(stage, BUNDLE);
             File plist = new File(bundle, "Info.plist");
             String info = new String(Files.readAllBytes(plist.toPath()), StandardCharsets.UTF_8)
                     .replace("@NAME@", xml(name))
-                    .replace("@BUNDLE_ID@", bundleId(app.pkg))
-                    .replace("@PACKAGE@", app.pkg)
+                    .replace("@BUNDLE_ID@", bundleId)
+                    .replace("@PACKAGE@", pkg)
                     .replace("@TOKEN@", token)
                     .replace("@PORT@", String.valueOf(PORT))
                     .replace("@VERSION@", String.valueOf(System.currentTimeMillis() / 1000));
@@ -257,12 +272,21 @@ final class AppLinks {
                     && MessageDigest.isEqual(f[2].getBytes(StandardCharsets.US_ASCII),
                             token(activity).getBytes(StandardCharsets.US_ASCII))
                     && chosen(activity).contains(f[3])) {
-                status = launch(f[3]);
+                status = f[3].equals(ASSISTANT) ? assistant() : launch(f[3]);
             } else {
                 Log.w(TAG, "App links: refused a request");
             }
             client.getOutputStream().write(status);
             Log.i(TAG, "App links: answered " + status);
+        }
+
+        /** Pear Assistant listens, over iOS's Home Screen (the icon goes back to it). */
+        private byte assistant() {
+            ui.post(() -> {
+                if (activity instanceof MainActivity && !activity.isFinishing())
+                    ((MainActivity) activity).startAssistant();
+            });
+            return STARTED;
         }
 
         /**

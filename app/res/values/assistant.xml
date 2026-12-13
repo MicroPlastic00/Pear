@@ -1,0 +1,9 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<resources>
+    <string name="assistant_name">Pear Assistant</string>
+    <string name="assistant_short">Assistant</string>
+    <string name="assistant_language">Language: tap to switch between English and Polish</string>
+    <string name="assistant_detail">Timers and apps by voice, offline. Start it from the quick actions, Pear\'s icon (touch and hold), its iOS icon, or Android\'s assistant gesture once Pear is the digital assistant app.</string>
+    <string name="assistant_icon">Add its icon to the iOS Home Screen</string>
+    <string name="assistant_role">Make it Android\'s assistant (hold the power button)</string>
+</resources>

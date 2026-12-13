@@ -43,7 +43,10 @@ final class GuestFiles {
             registry(c, root);
             return;
         }
-        if (Device.current(c) == Device.PHONE) MicLink.prepare(root);
+        if (Device.current(c) == Device.PHONE) {
+            MicLink.prepare(root);
+            AssistantLink.prepare(root);  // Pear Assistant's requests (guest/assistant)
+        }
         copy(c, "assets/audio/iDroidAudio.driver/", new File(root, "Library/Audio/Plug-Ins/HAL/iDroidAudio.driver"));
         copy(c, "assets/daemons/", new File(root, "usr/libexec"));
         daemonJobs(c, root);

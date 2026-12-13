@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- pear-assistantd (pear-assistantd.m): what it does for Pear Assistant. Opening apps as the
+     Home Screen does (LaunchServices' workspace, FrontBoard's open-application service), reading
+     LaunchServices' app list, and the Clock's timer server (mobiletimerd), whose clients carry
+     MobileTimer's entitlement. idroid-installd carries the first ones for the same opening. -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>platform-application</key><true/>
+	<key>com.apple.private.security.no-sandbox</key><true/>
+	<key>com.apple.springboard.opensensitiveurl</key><true/>
+	<key>com.apple.springboard.deliveropenurlusingworkspace</key><true/>
+	<key>com.apple.springboard.launchapplications</key><true/>
+	<key>com.apple.frontboard.launchapplications</key><true/>
+	<key>com.apple.private.coreservices.canmaplsdatabase</key><true/>
+	<key>com.apple.private.mobiletimerd</key><true/>
+	<key>com.apple.mobiletimerd</key><true/>
+</dict>
+</plist>

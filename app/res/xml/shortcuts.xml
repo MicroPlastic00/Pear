@@ -14,4 +14,15 @@
             android:targetPackage="dev.pear.panel"
             android:targetClass="dev.idroid.panel.SettingsActivity" />
     </shortcut>
+    <shortcut
+        android:shortcutId="assistant"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_assistant"
+        android:shortcutShortLabel="@string/assistant_short"
+        android:shortcutLongLabel="@string/assistant_name">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="dev.idroid.panel"
+            android:targetClass="dev.idroid.panel.AssistActivity" />
+    </shortcut>
 </shortcuts>

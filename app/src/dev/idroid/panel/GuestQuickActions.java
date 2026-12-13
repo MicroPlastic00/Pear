@@ -118,6 +118,8 @@ final class GuestQuickActions {
         };
         refresh.run();
         dialog.setOnDismissListener(d -> net.removeCallbacks(refresh));
+        LinearLayout voice = row(box);
+        button(voice, R.drawable.nav_voice, R.string.assistant_name, activity::startAssistant);
         LinearLayout top = row(box);
         button(top, R.drawable.nav_assist, R.string.nav_enable_assist, () -> guest('E'));
         ImageButton control = button(top, R.drawable.nav_control, R.string.nav_control, () -> guest('C'));

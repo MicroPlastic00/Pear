@@ -530,6 +530,7 @@ func pruneLaunchdDocFor(doc map[string]any, watch bool) {
 // GuestFiles installs the bundled daemons in /usr/libexec before launchd starts.
 const installerJobKey = "/System/Library/LaunchDaemons/dev.idroid.installd.plist"
 const dnsJobKey = "/System/Library/LaunchDaemons/dev.idroid.dns.plist"
+const assistantJobKey = "/System/Library/LaunchDaemons/dev.pear.assistantd.plist"
 const mdnsJobKey = "/System/Library/LaunchDaemons/com.apple.mDNSResponder.plist"
 
 func installerJob() map[string]any {
@@ -579,13 +580,34 @@ func ensureOwnJobs(root string) error {
 	return nil
 }
 
+// assistantJob is Pear Assistant's daemon (guest/assistant): root, as it opens the FIFOs Pear
+// makes in the root, kept running so that a request is answered at once.
+func assistantJob() map[string]any {
+	return map[string]any{
+		"Label":            "dev.pear.assistantd",
+		"ProgramArguments": []any{"/usr/libexec/pear-assistantd"},
+		"UserName":         "root",
+		"RunAtLoad":        true,
+		"KeepAlive":        true,
+		"ProcessType":      "Background",
+	}
+}
+
 // ownJobs puts iDroid's jobs into a cache's LaunchDaemons: the installer always, the DNS
-// stand-in where its binary is (and mDNSResponder then gives up its service). Says whether
-// anything changed.
+// stand-in where its binary is (and mDNSResponder then gives up its service), Pear Assistant's
+// daemon where its binary is. Says whether anything changed.
 func ownJobs(root string, lds map[string]any) bool {
 	want := installerJob()
 	changed := !reflect.DeepEqual(lds[installerJobKey], want)
 	lds[installerJobKey] = want
+	if _, err := os.Stat(filepath.Join(root, "usr/libexec/pear-assistantd")); err == nil {
+		job := assistantJob()
+		changed = changed || !reflect.DeepEqual(lds[assistantJobKey], job)
+		lds[assistantJobKey] = job
+	} else if os.IsNotExist(err) && lds[assistantJobKey] != nil {
+		delete(lds, assistantJobKey)
+		changed = true
+	}
 	mdns, _ := lds[mdnsJobKey].(map[string]any)
 	services, _ := mdns["MachServices"].(map[string]any)
 	const service = "com.apple.dnssd.service"

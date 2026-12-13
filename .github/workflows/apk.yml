@@ -122,13 +122,14 @@ jobs:
 
       - name: ikernel
         run: scripts/build.sh
-      - name: Camera provider, speaker driver, IPA installer, app launcher and DNS bridge (iOS)
+      - name: Camera provider, speaker driver, IPA installer, app launcher, DNS bridge and assistant (iOS)
         run: |
           scripts/build-camera.sh
           scripts/build-audio.sh
           scripts/build-installer.sh
           scripts/build-applink.sh
           scripts/build-dns.sh
+          scripts/build-assistant.sh
       - name: GPU library, Metal bundle, host
         env:
           BUNDLE: ${{ steps.bundle.outputs.cache-hit != 'true' && 'bundle' || '' }}

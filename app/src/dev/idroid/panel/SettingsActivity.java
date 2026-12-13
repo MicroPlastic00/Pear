@@ -282,6 +282,24 @@ public final class SettingsActivity extends Activity {
             if (hasAsset("applink/Payload/PearLink.app/PearLink"))
                 row(guest, getString(R.string.applinks_title), getString(R.string.applinks_detail), v -> go(Page.APPS));
         }
+        if (Device.current(this) == Device.PHONE && hasAsset("daemons/pear-assistantd")) {
+            LinearLayout assistant = group(getString(R.string.assistant_name));
+            row(assistant, getString(R.string.assistant_name), getString(R.string.assistant_detail), v ->
+                    startActivity(new android.content.Intent(this, MainActivity.class)
+                            .setAction(PearAssistant.ACTION)
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                                    | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                    | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)));
+            if (hasAsset("applink/Payload/PearLink.app/PearLink"))
+                row(assistant, getString(R.string.assistant_icon), null, v -> AppLinks.addAssistant(this));
+            row(assistant, getString(R.string.assistant_role), null, v -> {
+                try {
+                    startActivity(new android.content.Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS));
+                } catch (android.content.ActivityNotFoundException e) {
+                    startActivity(new android.content.Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS));
+                }
+            });
+        }
         g = group(null);
         row(g, getString(R.string.settings_feedback), getString(R.string.settings_feedback_detail), v -> feedback());
         logsDetail = row(g, getString(R.string.settings_logs), getString(R.string.settings_logs_detail), v -> shareLogs());
