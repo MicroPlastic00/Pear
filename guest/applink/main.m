@@ -7,16 +7,25 @@
 // shows iOS where the user left it.
 #import <UIKit/UIKit.h>
 #include <arpa/inet.h>
+#include <errno.h>
 #include <netinet/in.h>
+#include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
 // Pear's answer, one byte: what the label says when it is not 1.
 enum { LINK_FAILED = 0, LINK_STARTED = 1, LINK_NOT_INSTALLED = 2, LINK_REFUSED = 3 };
 
+// What went wrong when Pear's answer is not there: the step and its error, for the label.
+static NSString *trouble;
+
 static uint8_t ask(NSString *package, NSString *token, int port) {
+  trouble = nil;
   int fd = socket(AF_INET, SOCK_STREAM, 0);
-  if (fd < 0) return LINK_FAILED;
+  if (fd < 0) {
+    trouble = [NSString stringWithFormat:@"socket: %s", strerror(errno)];
+    return LINK_FAILED;
+  }
   struct timeval wait = {4, 0};
   int one = 1;
   setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof wait);
@@ -25,11 +34,23 @@ static uint8_t ask(NSString *package, NSString *token, int port) {
   struct sockaddr_in to = {.sin_len = sizeof(struct sockaddr_in), .sin_family = AF_INET, .sin_port = htons(port)};
   to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
   uint8_t status = LINK_FAILED;
-  if (connect(fd, (struct sockaddr *)&to, sizeof to) == 0) {
+  if (connect(fd, (struct sockaddr *)&to, sizeof to) != 0) {
+    trouble = [NSString stringWithFormat:@"connect to %d: %s", port, strerror(errno)];
+  } else {
     NSData *line = [[NSString stringWithFormat:@"PEAR-LINK 1 %@ %@\n", token, package]
         dataUsingEncoding:NSUTF8StringEncoding];
-    if (write(fd, line.bytes, line.length) != (ssize_t)line.length || read(fd, &status, 1) != 1)
-      status = LINK_FAILED;
+    ssize_t sent = write(fd, line.bytes, line.length);
+    if (sent != (ssize_t)line.length) {
+      trouble = [NSString stringWithFormat:@"write: %s", sent < 0 ? strerror(errno) : "short"];
+    } else {
+      ssize_t got = read(fd, &status, 1);
+      if (got != 1) {
+        status = LINK_FAILED;
+        trouble = [NSString stringWithFormat:@"no answer: %s", got < 0 ? strerror(errno) : "closed"];
+      } else if (status == LINK_FAILED) {
+        trouble = @"Pear could not start it";
+      }
+    }
   }
   close(fd);
   return status;
@@ -100,7 +121,8 @@ static void goHome(void) {
               @"%@ is no longer on Pear's list. Add it again in Pear's settings, or remove this icon.", name];
           return;
         default:
-          self.label.text = [NSString stringWithFormat:@"Pear did not answer. Open %@ on Android.", name];
+          self.label.text = [NSString stringWithFormat:@"Pear did not answer (%@). Open %@ on Android.",
+                                                       trouble ?: @"?", name];
       }
     });
   });

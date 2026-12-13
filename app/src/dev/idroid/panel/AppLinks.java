@@ -229,6 +229,7 @@ final class AppLinks {
                 }
             }
             if (s == null) return;
+            Log.i(TAG, "App links: listening on 127.0.0.1:" + PORT);
             socket = s;
             if (stopped) close(s);
             while (!s.isClosed()) {
@@ -250,6 +251,7 @@ final class AppLinks {
                 if (buf[n - 1] == '\n') break;
             }
             String[] f = new String(buf, 0, n, StandardCharsets.US_ASCII).trim().split(" ");
+            Log.i(TAG, "App links: a request (" + n + " bytes, " + f.length + " fields)");
             byte status = REFUSED;
             if (f.length == 4 && f[0].equals("PEAR-LINK") && f[1].equals("1")
                     && MessageDigest.isEqual(f[2].getBytes(StandardCharsets.US_ASCII),
@@ -260,23 +262,31 @@ final class AppLinks {
                 Log.w(TAG, "App links: refused a request");
             }
             client.getOutputStream().write(status);
+            Log.i(TAG, "App links: answered " + status);
         }
 
-        /** As a launcher starts it: its task to the front, or a new one. */
+        /**
+         * As a launcher starts it: its task to the front, or a new one. From the panel while it
+         * is there, else from the application (Pear is in front either way: this serves only
+         * between the panel's onStart and onStop).
+         */
         private byte launch(String pkg) {
             Intent intent = activity.getPackageManager().getLaunchIntentForPackage(pkg);
-            if (intent == null) return NOT_INSTALLED;
+            if (intent == null) {
+                Log.w(TAG, "App links: no launch intent for " + pkg);
+                return NOT_INSTALLED;
+            }
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
             byte[] result = {FAILED};
             CountDownLatch done = new CountDownLatch(1);
             ui.post(() -> {
                 try {
-                    if (!activity.isFinishing() && !activity.isDestroyed()) {
-                        activity.startActivity(intent);
-                        result[0] = STARTED;
-                        Log.i(TAG, "App links: started " + pkg);
-                    }
+                    boolean gone = activity.isFinishing() || activity.isDestroyed();
+                    (gone ? activity.getApplicationContext() : activity).startActivity(intent);
+                    result[0] = STARTED;
+                    Log.i(TAG, "App links: started " + pkg + (gone ? " (from the application)" : ""));
                 } catch (ActivityNotFoundException e) {
+                    Log.w(TAG, "App links: " + pkg + " has no activity to start", e);
                     result[0] = NOT_INSTALLED;
                 } catch (RuntimeException e) {
                     Log.w(TAG, "App links: cannot start " + pkg, e);
@@ -284,7 +294,10 @@ final class AppLinks {
                 done.countDown();
             });
             try {
-                if (!done.await(2, TimeUnit.SECONDS)) return FAILED;
+                if (!done.await(3, TimeUnit.SECONDS)) {
+                    Log.w(TAG, "App links: the main thread did not start " + pkg + " in 3 s");
+                    return FAILED;
+                }
             } catch (InterruptedException e) {
                 return FAILED;
             }
