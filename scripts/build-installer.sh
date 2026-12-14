@@ -15,10 +15,26 @@ rm -rf "$O/idroid-installd.dSYM"
 codesign -f -s - --entitlements guest/installer/entitlements.plist "$O/idroid-installd" 2>/dev/null
 ls -l "$O/idroid-installd"
 
-# A foreground UIKit client for user-initiated text transfers. Install only on request.
-app="$O/clip/Payload/Clip.app"
-mkdir -p "$app"
-cp guest/clipboard/Info.plist "$app/"
-xcrun -sdk iphoneos clang -arch arm64 -miphoneos-version-min=15.0 -O1 -Wall -fobjc-arc \
-  -framework Foundation -framework UIKit guest/clipboard/main.m -o "$app/Clip"
+app="$O/share/Payload/Install.app"
+ext="$app/PlugIns/Share.appex"
+mkdir -p "$ext"
+cp guest/share/Info.plist "$app/"
+icon="$O/AppIcon.icon"
+mkdir -p "$icon/Assets"
+# Pear: its own pear, not iDroid's robot (TRADEMARKS.md).
+cp guest/share/pear/icon.json "$icon/"
+cp guest/share/pear/Pear.svg guest/share/pear/Details.svg "$icon/Assets/"
+xcrun actool "$icon" --compile "$app" --platform iphoneos --minimum-deployment-target 26.0 \
+  --target-device iphone --target-device ipad --app-icon AppIcon \
+  --output-partial-info-plist "$O/icons.plist"
+/usr/libexec/PlistBuddy -c "Merge $O/icons.plist" "$app/Info.plist"
+cp guest/share/Extension.plist "$ext/Info.plist"
+build_share() {
+  xcrun -sdk iphoneos clang -arch arm64 -miphoneos-version-min=16.0 -O1 -Wall -fobjc-arc \
+    -framework Foundation -framework UIKit -framework UniformTypeIdentifiers -framework ImageIO \
+    -framework CoreGraphics -framework QuartzCore -larchive guest/share/main.m guest/share/Preview.m "$@"
+}
+build_share -DSHARE_EXTENSION -fapplication-extension -e _NSExtensionMain -o "$ext/Share"
+codesign -f -s - "$ext"
+build_share guest/clipboard/main.m -o "$app/Install"
 codesign -f -s - "$app"

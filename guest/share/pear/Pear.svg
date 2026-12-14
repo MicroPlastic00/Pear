@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="16 16.5 76 76" width="1024" height="1024">
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Pear's icon for its iOS helper app: the launcher's pear (app/res/drawable/ic_launcher_foreground.xml). -->
+<path stroke="#7A5230" stroke-width="2.6" stroke-linecap="round" fill="none" d="M54,34C54,29.5 55.2,26.2 57.6,23.6"/>
+<path fill="#5FAE3E" d="M56.8,27.6C60.4,21.6 66.6,20.8 70.6,23.8C67,28.4 61,29.8 56.8,27.6Z"/>
+<path fill="#C8DE5A" d="M54,32.5C47.6,32.5 44.6,38.2 44.6,44.8C44.6,51 38.6,55.2 36.4,63.2C33.4,74.4 41.4,84.5 54,84.5C66.6,84.5 74.6,74.4 71.6,63.2C69.4,55.2 63.4,51 63.4,44.8C63.4,38.2 60.4,32.5 54,32.5Z"/>
+</svg>
