@@ -115,7 +115,7 @@ static const AudioStreamBasicDescription kFormat = {
 // The host audio link always carries 2-channel stereo PCM, so 4-channel output is downmixed
 // to stereo in DoIOOperation.
 static UInt32 gSpeakerChannels = kChannels;
-// 麦克风固定使用双声道 PCM16，iPad 的四声道只作用于扬声器副本。
+// Only the speaker copy expands to four channels on iPad. The input stays stereo PCM16.
 static const AudioStreamBasicDescription kStereoFormat = {
     .mSampleRate = kSampleRate,
     .mFormatID = kAudioFormatLinearPCM,
@@ -147,7 +147,7 @@ static const AudioStreamBasicDescription* speaker_format(void) {
   return &gSpeakerFormat;
 }
 
-// 只有宿主的两个通道都就绪才发布输入设备。用户临时关掉录音时仍保留路由。
+// Publish the input only if the host prepared both endpoints for this boot.
 static bool mic_available(void) { return gMic >= 0 && gDemand >= 0; }
 
 // The actuator's: the same but for its one channel.
@@ -895,7 +895,7 @@ static OSStatus StartIO(AudioServerPlugInDriverRef driver, AudioObjectID device,
     gAnchorHostTime[i] = mach_absolute_time();
 #if !IDROID_AUDIO_MAC
     if (i == kInput) {
-      // 清掉上次停止录音时仍在队列中的帧，限制每次启动的清理量。
+      // Bound the work spent draining stale audio from the previous recording.
       char stale[4096];
       for (int j = 0; j < 16 && read(gMic, stale, sizeof stale) > 0; ++j) {}
     }
@@ -970,7 +970,7 @@ static OSStatus DoIOOperation(AudioServerPlugInDriverRef driver, AudioObjectID d
 #if !IDROID_AUDIO_MAC
   if (operation == kAudioServerPlugInIOOperationReadInput && device == kObjInput && stream == kObjMic) {
     if (!mainBuffer || frames == 0) return kAudioHardwareNoError;
-    // 实时线程不等待宿主，缺失的帧补静音。
+    // Never wait for the host on the real-time thread. Missing frames stay silent.
     size_t size = (size_t)frames * kStereoFormat.mBytesPerFrame;
     memset(mainBuffer, 0, size);
     if (mic_available()) {

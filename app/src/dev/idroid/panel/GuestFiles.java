@@ -46,8 +46,8 @@ final class GuestFiles {
             registry(c, root);
             return;
         }
-        if (Device.current(c) == Device.PHONE) {
-            MicLink.prepare(root.getParentFile());
+        if (device == Device.PHONE) {
+            MicLink.prepare(c, root.getParentFile());
             AssistantLink.prepare(root);  // Pear Assistant's requests (guest/assistant)
         }
         copy(c, "assets/audio/iDroidAudio.driver/", new File(root, "Library/Audio/Plug-Ins/HAL/iDroidAudio.driver"));
