@@ -535,6 +535,7 @@ public final class MainActivity extends Activity {
         super.onPictureInPictureModeChanged(small, config);
         // 画中画和窗口焦点回调的顺序因系统而异，缩小时立即停止采集。
         mic.focus(!small && resumed && hasWindowFocus());
+        if (assistant != null) assistant.foreground(!small && resumed && hasWindowFocus());
         if (panel == null) return;
         if (quickActions != null) quickActions.setActive(resumed && !small);
         // The panel and audio stay connected until onStop. Release capture while minimized.
@@ -571,6 +572,7 @@ public final class MainActivity extends Activity {
         super.onResume();
         resumed = true;
         mic.focus(hasWindowFocus() && !isInPictureInPictureMode());
+        if (assistant != null) assistant.foreground(hasWindowFocus() && !isInPictureInPictureMode());
         HomeActivity.reached(this);
         // Android's Home, with Pear as the Home app (HomeActivity): iOS's Home too.
         if (HomeActivity.takeHome() && !mac && link != null) link.homeSoon();
@@ -593,6 +595,7 @@ public final class MainActivity extends Activity {
         View decor = getWindow().peekDecorView();
         if (decor != null) decor.removeCallbacks(reapplyImmersive);
         mic.focus(false);
+        if (assistant != null) assistant.foreground(false);
         pendingQuickActions = false;
         if (quickActions != null) quickActions.setActive(false);
         pendingAssistant = false;
@@ -635,6 +638,7 @@ public final class MainActivity extends Activity {
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         mic.focus(resumed && hasFocus && !isInPictureInPictureMode());
+        if (assistant != null) assistant.foreground(resumed && hasFocus && !isInPictureInPictureMode());
         View decor = getWindow().peekDecorView();
         if (hasFocus) GuestClipboard.onPanelFocus(this);
         if (hasFocus) {

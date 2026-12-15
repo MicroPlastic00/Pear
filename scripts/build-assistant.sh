@@ -9,6 +9,6 @@ cd "$(dirname "$0")/.."
 O=build/guest-assistant
 mkdir -p "$O"
 xcrun -sdk iphoneos clang -arch arm64e -miphoneos-version-min=27.0 -O1 -Wall -fobjc-arc \
-  -framework Foundation guest/assistant/pear-assistantd.m -o "$O/pear-assistantd"
+  -framework Foundation -framework AVFoundation -framework AudioToolbox guest/assistant/pear-assistantd.m -o "$O/pear-assistantd"
 codesign -f -s - --entitlements guest/assistant/entitlements.plist "$O/pear-assistantd"
 ls -l "$O/pear-assistantd"

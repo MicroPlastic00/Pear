@@ -179,6 +179,14 @@ if [ -d build/guest-applink/Payload ]; then
 else
   echo "build-apk.sh: no build/guest-applink: no Android apps on the iOS Home Screen"
 fi
+# Pear Assistant's "Hey Siri" detector (WakeWord.java): openWakeWord's feature models and the
+# classifier tools/wakeword trains, in one file.
+if [ -f app/wake/wake.bin ]; then
+  mkdir -p "$O/assets/wake"
+  cp app/wake/wake.bin "$O/assets/wake/"
+  { echo; echo "==== Hey Siri detector (assets/wake/wake.bin) ===="; cat app/wake/NOTICE; } >> "$O/assets/NOTICES.txt"
+  (cd "$O" && zip -q -0 base.apk assets/wake/wake.bin && zip -q base.apk assets/NOTICES.txt)
+fi
 # The app's own license, for the settings' license page.
 mkdir -p "$O/assets" && cp LICENSE "$O/assets/LICENSE"
 (cd "$O" && zip -q base.apk assets/LICENSE)

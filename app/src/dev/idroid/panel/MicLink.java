@@ -27,6 +27,8 @@ final class MicLink {
     private static final String DEMAND = "mic-demand.fifo";
     private final MainActivity panel;
     private volatile Thread worker;
+    /** iOS is recording (Pear: the wake word listener steps aside meanwhile). */
+    static volatile boolean recording;
     private final Object gate = new Object();
     private FileDescriptor wakeWriter;  // guarded by gate
 
@@ -173,6 +175,7 @@ final class MicLink {
                     if (recorder != null) {
                         recorder.release();
                         recorder = null;
+                        recording = false;
                         Os.close(pcm);
                         pcm = null;
                     }
@@ -192,6 +195,7 @@ final class MicLink {
                     recorder.startRecording();
                     if (recorder.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING)
                         throw new IOException("AudioRecord did not start");
+                    recording = true;
                 }
                 // 设备暂时没有数据时也要响应失焦和客体停止录音，不能阻塞在 read。
                 int n = recorder.read(samples, 0, samples.length, AudioRecord.READ_NON_BLOCKING);
@@ -225,6 +229,7 @@ final class MicLink {
             close(pcm);
             close(demand);
             if (recorder != null) recorder.release();
+            recording = false;
         }
     }
 }

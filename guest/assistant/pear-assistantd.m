@@ -9,14 +9,26 @@
 //   <id> TIMER <seconds>    start a timer in the Clock        <id> OK started|shown | <id> ERR <why>
 //   <id> APPS               the apps on the Home Screen       <id> APP <bundle id>\t<name> ... <id> OK <n>
 //   <id> PROBE              the timer API this firmware has   (written to /private/var/pear-assistantd.log)
+//   <id> VOICES             iOS's speech voices                <id> VOICE <id>\t<name>\t<lang>\t<quality> ... <id> OK <n>
+//   <id> SAY <voice> <text> the text spoken into a WAV file    <id> OK <path> <voice id> | <id> ERR <why>
+//                           (voice: "siri" for a Siri voice, a voice identifier or a language)
+//   <id> SOUNDS             Siri's sounds as WAV files          <id> SOUND <name> <path> ... <id> OK <n>
+//   <id> MSG <target> <selector> [arg...]   an Objective-C message, for finding iOS's own APIs
+//   <id> CLASSES <prefix> | METHODS <class> | LOAD <path>       the same: what there is to call
+//
+// Speech and sounds are files under /private/var/pear-siri that Pear plays on Android: the
+// voices and sounds are this iOS's own, used where they are, never copied out of the firmware.
 //
 // Timers are the Clock's own (MobileTimer's MTTimerManager, served by mobiletimerd), so they
 // show in the Clock app and ring as its timers do. Siri is not used.
+#import <AVFoundation/AVFoundation.h>
 #import <Foundation/Foundation.h>
 #include <dlfcn.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -231,6 +243,235 @@ static NSString *startTimer(NSString *arg) {
   return [opened hasPrefix:@"OK"] ? @"OK shown" : [@"ERR " stringByAppendingString:failed];
 }
 
+// ---- Speech and sounds (Siri mode) ---------------------------------------------------------
+
+static NSString *const kSiriDir = @"/private/var/pear-siri";
+static AVSpeechSynthesizer *synth;  // kept: it renders while the request waits
+
+static void siriDir(void) {
+  [[NSFileManager defaultManager] createDirectoryAtPath:kSiriDir withIntermediateDirectories:YES
+                                             attributes:@{NSFilePosixPermissions: @0755} error:nil];
+}
+
+static NSString *quality(AVSpeechSynthesisVoice *v) {
+  switch (v.quality) {
+    case AVSpeechSynthesisVoiceQualityEnhanced: return @"enhanced";
+    case AVSpeechSynthesisVoiceQualityPremium: return @"premium";
+    default: return @"default";
+  }
+}
+
+static void listVoices(NSString *id_) {
+  NSArray<AVSpeechSynthesisVoice *> *voices = [AVSpeechSynthesisVoice speechVoices];
+  for (AVSpeechSynthesisVoice *v in voices)
+    answer(id_, [NSString stringWithFormat:@"VOICE %@\t%@\t%@\t%@", v.identifier, v.name, v.language, quality(v)]);
+  answer(id_, [NSString stringWithFormat:@"OK %lu", (unsigned long)voices.count]);
+}
+
+// "siri": an English Siri voice if one is installed (Settings > Accessibility > Spoken Content >
+// Voices), the best English voice otherwise. Else an identifier, else a language.
+static AVSpeechSynthesisVoice *pickVoice(NSString *want) {
+  if ([want isEqualToString:@"siri"]) {
+    AVSpeechSynthesisVoice *best = nil;
+    NSString *lang = [[NSUserDefaults standardUserDefaults] stringForKey:@"PearSiriLanguage"] ?: @"en-US";
+    for (AVSpeechSynthesisVoice *v in [AVSpeechSynthesisVoice speechVoices]) {
+      BOOL siri = [v.identifier rangeOfString:@"siri" options:NSCaseInsensitiveSearch].location != NSNotFound;
+      if (!siri || ![v.language hasPrefix:@"en"]) continue;
+      if (!best || ([v.language isEqualToString:lang] && ![best.language isEqualToString:lang]) ||
+          v.quality > best.quality)
+        best = v;
+    }
+    if (best) return best;
+    for (AVSpeechSynthesisVoice *v in [AVSpeechSynthesisVoice speechVoices])
+      if ([v.language isEqualToString:@"en-US"] && (!best || v.quality > best.quality)) best = v;
+    return best;
+  }
+  if ([want rangeOfString:@"."].location != NSNotFound) return [AVSpeechSynthesisVoice voiceWithIdentifier:want];
+  return [AVSpeechSynthesisVoice voiceWithLanguage:want];
+}
+
+static void say(NSString *id_, NSString *want, NSString *text) {
+  AVSpeechSynthesisVoice *voice = pickVoice(want);
+  if (!voice) { answer(id_, @"ERR no voice"); return; }
+  if (!synth) synth = [[AVSpeechSynthesizer alloc] init];
+  siriDir();
+  NSString *path = [NSString stringWithFormat:@"%@/say-%@.wav", kSiriDir, id_];
+  [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
+  AVSpeechUtterance *u = [AVSpeechUtterance speechUtteranceWithString:text];
+  u.voice = voice;
+  __block AVAudioFile *file = nil;
+  __block BOOL done = NO;
+  NSString *vid = voice.identifier;
+  [synth writeUtterance:u toBufferCallback:^(AVAudioBuffer *buffer) {
+    if (done) return;
+    AVAudioPCMBuffer *pcm = [buffer isKindOfClass:[AVAudioPCMBuffer class]] ? (AVAudioPCMBuffer *)buffer : nil;
+    NSError *error = nil;
+    if (pcm && pcm.frameLength > 0) {
+      if (!file) {
+        NSDictionary *wav = @{AVFormatIDKey: @(kAudioFormatLinearPCM), AVSampleRateKey: @(pcm.format.sampleRate),
+                              AVNumberOfChannelsKey: @(pcm.format.channelCount), AVLinearPCMBitDepthKey: @16,
+                              AVLinearPCMIsFloatKey: @NO, AVLinearPCMIsBigEndianKey: @NO};
+        file = [[AVAudioFile alloc] initForWriting:[NSURL fileURLWithPath:path] settings:wav
+                                      commonFormat:pcm.format.commonFormat interleaved:pcm.format.isInterleaved
+                                             error:&error];
+      }
+      if (file && [file writeFromBuffer:pcm error:&error]) return;
+      done = YES;
+      file = nil;
+      logLine([NSString stringWithFormat:@"say %@: %@", vid, error]);
+      dispatch_async(dispatch_get_main_queue(), ^{ answer(id_, [NSString stringWithFormat:@"ERR write: %@", error.localizedDescription]); });
+      return;
+    }
+    // A buffer with no frames: the end.
+    done = YES;
+    BOOL any = file != nil;
+    file = nil;  // closes it
+    dispatch_async(dispatch_get_main_queue(), ^{
+      answer(id_, any ? [NSString stringWithFormat:@"OK %@ %@", path, vid] : @"ERR nothing spoken");
+    });
+  }];
+}
+
+static NSString *wavOf(NSString *caf, NSString *name) {
+  NSError *error = nil;
+  AVAudioFile *in = [[AVAudioFile alloc] initForReading:[NSURL fileURLWithPath:caf] error:&error];
+  if (!in) return nil;
+  AVAudioPCMBuffer *buf = [[AVAudioPCMBuffer alloc] initWithPCMFormat:in.processingFormat
+                                                        frameCapacity:(AVAudioFrameCount)in.length];
+  if (!buf || ![in readIntoBuffer:buf error:&error]) return nil;
+  NSString *path = [NSString stringWithFormat:@"%@/%@.wav", kSiriDir, name];
+  NSDictionary *wav = @{AVFormatIDKey: @(kAudioFormatLinearPCM), AVSampleRateKey: @(in.processingFormat.sampleRate),
+                        AVNumberOfChannelsKey: @(in.processingFormat.channelCount), AVLinearPCMBitDepthKey: @16,
+                        AVLinearPCMIsFloatKey: @NO, AVLinearPCMIsBigEndianKey: @NO};
+  AVAudioFile *out = [[AVAudioFile alloc] initForWriting:[NSURL fileURLWithPath:path] settings:wav
+                                            commonFormat:in.processingFormat.commonFormat
+                                             interleaved:in.processingFormat.isInterleaved error:&error];
+  if (!out || ![out writeFromBuffer:buf error:&error]) {
+    logLine([NSString stringWithFormat:@"sound %@: %@", name, error]);
+    return nil;
+  }
+  return path;
+}
+
+// Siri's own sounds, where this firmware keeps them: the start, done and thinking ones.
+static void sounds(NSString *id_) {
+  siriDir();
+  NSString *dir = @"/System/Library/PrivateFrameworks/AssistantServices.framework";
+  NSArray *files = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:dir error:nil];
+  int n = 0;
+  for (NSString *f in files) {
+    if (![f.pathExtension isEqualToString:@"caf"]) continue;
+    NSString *name = f.stringByDeletingPathExtension;
+    NSString *path = wavOf([dir stringByAppendingPathComponent:f], name);
+    if (!path) continue;
+    answer(id_, [NSString stringWithFormat:@"SOUND %@ %@", name, path]);
+    n++;
+  }
+  answer(id_, n ? [NSString stringWithFormat:@"OK %d", n] : @"ERR no sounds");
+}
+
+// ---- Objective-C probes ---------------------------------------------------------------------
+
+static NSMutableDictionary<NSString *, id> *vars;
+
+static NSString *brief(id o) {
+  NSString *d = [o description] ?: @"nil";
+  d = [[d componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]] componentsJoinedByString:@" "];
+  return d.length > 600 ? [[d substringToIndex:600] stringByAppendingString:@"…"] : d;
+}
+
+static id value(NSString *a) {
+  if ([a isEqualToString:@"nil"] || a.length < 2) return nil;
+  if ([a hasPrefix:@"$"]) return vars[[a substringFromIndex:1]];
+  if ([a hasPrefix:@"s:"]) return [[a substringFromIndex:2] stringByRemovingPercentEncoding];
+  if ([a hasPrefix:@"c:"]) return NSClassFromString([a substringFromIndex:2]);
+  return @([a substringFromIndex:2].doubleValue);  // i:, d:, b:
+}
+
+// <target> <selector> [arg...]: target a class or $name; args s:text (percent-encoded), i:, d:,
+// b:, c:Class, $name or nil. The result is kept as $_ and $<id>.
+static void message(NSString *id_, NSArray<NSString *> *f) {
+  if (!vars) vars = [NSMutableDictionary dictionary];
+  if (f.count < 4) { answer(id_, @"ERR MSG <target> <selector> [arg...]"); return; }
+  id target = [f[2] hasPrefix:@"$"] ? vars[[f[2] substringFromIndex:1]] : NSClassFromString(f[2]);
+  SEL sel = NSSelectorFromString(f[3]);
+  if (!target) { answer(id_, @"ERR no target"); return; }
+  NSMethodSignature *sig = [target methodSignatureForSelector:sel];
+  if (!sig) { answer(id_, @"ERR no such method"); return; }
+  if (sig.numberOfArguments != f.count - 4 + 2) {
+    answer(id_, [NSString stringWithFormat:@"ERR takes %lu arguments", (unsigned long)sig.numberOfArguments - 2]);
+    return;
+  }
+  NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
+  inv.target = target;
+  inv.selector = sel;
+  NSMutableArray *keep = [NSMutableArray array];
+  for (NSUInteger i = 4; i < f.count; i++) {
+    const char *t = [sig getArgumentTypeAtIndex:i - 2];
+    while (*t == 'r' || *t == 'n' || *t == 'N' || *t == 'o' || *t == 'O' || *t == 'R' || *t == 'V') t++;
+    id v = value(f[i]);
+    if (v) [keep addObject:v];
+    switch (*t) {
+      case '@': case '#': { __unsafe_unretained id o = v; [inv setArgument:&o atIndex:i - 2]; break; }
+      case ':': { SEL s = NSSelectorFromString(v); [inv setArgument:&s atIndex:i - 2]; break; }
+      case 'c': case 'B': { BOOL b = [v boolValue]; [inv setArgument:&b atIndex:i - 2]; break; }
+      case 'i': case 'I': case 's': case 'S': { int x = [v intValue]; [inv setArgument:&x atIndex:i - 2]; break; }
+      case 'l': case 'L': case 'q': case 'Q': { long long x = [v longLongValue]; [inv setArgument:&x atIndex:i - 2]; break; }
+      case 'f': { float x = [v floatValue]; [inv setArgument:&x atIndex:i - 2]; break; }
+      case 'd': { double x = [v doubleValue]; [inv setArgument:&x atIndex:i - 2]; break; }
+      default: answer(id_, [NSString stringWithFormat:@"ERR argument type %s", t]); return;
+    }
+  }
+  @try {
+    [inv invoke];
+  } @catch (NSException *e) {
+    answer(id_, [NSString stringWithFormat:@"ERR %@: %@", e.name, e.reason]);
+    return;
+  }
+  const char *r = sig.methodReturnType;
+  id result = nil;
+  switch (*r) {
+    case '@': case '#': { __unsafe_unretained id o = nil; [inv getReturnValue:&o]; result = o; break; }
+    case 'v': answer(id_, @"OK void"); return;
+    case 'c': case 'B': { BOOL b; [inv getReturnValue:&b]; result = @(b); break; }
+    case 'i': case 'I': case 's': case 'S': { int x; [inv getReturnValue:&x]; result = @(x); break; }
+    case 'l': case 'L': case 'q': case 'Q': { long long x; [inv getReturnValue:&x]; result = @(x); break; }
+    case 'f': { float x; [inv getReturnValue:&x]; result = @(x); break; }
+    case 'd': { double x; [inv getReturnValue:&x]; result = @(x); break; }
+    default: answer(id_, [NSString stringWithFormat:@"OK (%s)", r]); return;
+  }
+  if (result) { vars[@"_"] = result; vars[id_] = result; }
+  answer(id_, [NSString stringWithFormat:@"OK %@ %@", result ? NSStringFromClass([result class]) : @"nil", brief(result)]);
+}
+
+static void classes(NSString *id_, NSString *prefix) {
+  unsigned int n = 0;
+  Class *all = objc_copyClassList(&n);
+  int shown = 0;
+  for (unsigned int i = 0; i < n && shown < 400; i++) {
+    const char *name = class_getName(all[i]);
+    if (prefix.length && strncmp(name, prefix.UTF8String, prefix.length) != 0) continue;
+    answer(id_, [NSString stringWithFormat:@"CLASS %s", name]);
+    shown++;
+  }
+  free(all);
+  answer(id_, [NSString stringWithFormat:@"OK %d", shown]);
+}
+
+static void methods(NSString *id_, NSString *name) {
+  Class c = NSClassFromString(name);
+  if (!c) { answer(id_, @"ERR no class"); return; }
+  for (int meta = 1; meta >= 0; meta--) {
+    unsigned int n = 0;
+    Method *m = class_copyMethodList(meta ? object_getClass(c) : c, &n);
+    for (unsigned int i = 0; i < n; i++)
+      answer(id_, [NSString stringWithFormat:@"%c %s %s", meta ? '+' : '-', sel_getName(method_getName(m[i])),
+                                             method_getTypeEncoding(m[i]) ?: ""]);
+    free(m);
+  }
+  answer(id_, [NSString stringWithFormat:@"OK %@ < %@", name, NSStringFromClass(class_getSuperclass(c))]);
+}
+
 // ---- Requests -----------------------------------------------------------------------------
 
 static void handle(NSString *line) {
@@ -246,6 +487,21 @@ static void handle(NSString *line) {
   } else if ([verb isEqualToString:@"PROBE"]) {
     probe();
     answer(id_, @"OK");
+  } else if ([verb isEqualToString:@"VOICES"]) {
+    listVoices(id_);
+  } else if ([verb isEqualToString:@"SAY"]) {
+    NSUInteger skip = id_.length + 1 + verb.length + 1 + arg.length + 1;
+    say(id_, arg, line.length > skip ? [line substringFromIndex:skip] : @"");
+  } else if ([verb isEqualToString:@"SOUNDS"]) {
+    sounds(id_);
+  } else if ([verb isEqualToString:@"MSG"]) {
+    message(id_, f);
+  } else if ([verb isEqualToString:@"CLASSES"]) {
+    classes(id_, arg);
+  } else if ([verb isEqualToString:@"METHODS"]) {
+    methods(id_, arg);
+  } else if ([verb isEqualToString:@"LOAD"]) {
+    answer(id_, dlopen(arg.fileSystemRepresentation, RTLD_NOW) ? @"OK" : [NSString stringWithFormat:@"ERR %s", dlerror()]);
   } else {
     answer(id_, @"ERR unknown request");
   }
@@ -268,23 +524,29 @@ int main(void) {
       sleep(30);
     }
     logLine(@"pear-assistantd ready");
-    NSMutableData *pending = [NSMutableData data];
-    uint8_t buf[4096];
-    for (;;) @autoreleasepool {
-      ssize_t n = read(requests, buf, sizeof buf);
-      if (n < 0 && errno == EINTR) continue;
-      if (n <= 0) return 1;  // launchd starts it again
-      [pending appendBytes:buf length:(NSUInteger)n];
-      for (;;) {
-        const uint8_t *bytes = pending.bytes;
-        const uint8_t *nl = memchr(bytes, '\n', pending.length);
-        if (!nl) break;
-        NSUInteger len = (NSUInteger)(nl - bytes);
-        NSString *line = [[NSString alloc] initWithBytes:bytes length:len encoding:NSUTF8StringEncoding];
-        [pending replaceBytesInRange:NSMakeRange(0, len + 1) withBytes:NULL length:0];
-        if (line) @autoreleasepool { handle(line); }
+    // Requests are read on their own thread and handled on the main one, whose run loop the
+    // speech synthesizer's callbacks need.
+    [NSThread detachNewThreadWithBlock:^{
+      NSMutableData *pending = [NSMutableData data];
+      uint8_t buf[4096];
+      for (;;) @autoreleasepool {
+        ssize_t n = read(requests, buf, sizeof buf);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) exit(1);  // launchd starts it again
+        [pending appendBytes:buf length:(NSUInteger)n];
+        for (;;) {
+          const uint8_t *bytes = pending.bytes;
+          const uint8_t *nl = memchr(bytes, '\n', pending.length);
+          if (!nl) break;
+          NSUInteger len = (NSUInteger)(nl - bytes);
+          NSString *line = [[NSString alloc] initWithBytes:bytes length:len encoding:NSUTF8StringEncoding];
+          [pending replaceBytesInRange:NSMakeRange(0, len + 1) withBytes:NULL length:0];
+          if (line) dispatch_async(dispatch_get_main_queue(), ^{ @autoreleasepool { handle(line); } });
+        }
+        if (pending.length > 8192) [pending setLength:0];
       }
-      if (pending.length > 8192) [pending setLength:0];
-    }
+    }];
+    CFRunLoopRun();
+    return 0;
   }
 }

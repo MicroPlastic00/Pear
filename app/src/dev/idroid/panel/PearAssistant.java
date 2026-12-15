@@ -13,10 +13,13 @@ import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.media.AudioAttributes;
+import android.media.AudioFormat;
+import android.media.MediaPlayer;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.ParcelFileDescriptor;
 import android.speech.ModelDownloadListener;
 import android.speech.RecognitionListener;
 import android.speech.RecognitionService;
@@ -38,7 +41,9 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import java.io.File;
 import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -56,11 +61,18 @@ import java.util.concurrent.Executors;
  * in iOS by pear-assistantd over {@link AssistantLink}; the answer is spoken with Android's
  * text to speech. Siri is not involved: its server side needs Apple's account, and nothing
  * here stands in for it.
+ *
+ * <p>Siri mode (a switch) dresses it as Siri with what this iOS has itself: the answer is
+ * spoken by iOS in a Siri voice the user has downloaded (pear-assistantd renders it to a WAV in
+ * the root, played here), Siri's own sounds come from the same place, and a glow runs round the
+ * screen ({@link SiriGlow}). "Hey Siri" is heard on the phone by {@link WakeListener}.
  */
 final class PearAssistant {
     static final String ACTION = "dev.idroid.panel.ASSISTANT";
     static final int REQUEST = 397;  // RECORD_AUDIO (MicLink's is 396)
-    private static final String TAG = "Pear", PREFS = "assistant", LANGUAGE = "language";
+    static final String PREFS = "assistant", SIRI = "siri", WAKE = "wake", SIRI_VOICE = "siri_voice", SIRI_VOICE_NAME = "siri_voice_name";
+    private static final String TAG = "Pear", LANGUAGE = "language";
+    private static final String SIRI_DIR = "/private/var/pear-siri/";
     private static final String GOOGLE_SPEECH = "com.google.android.tts";
 
     private final MainActivity activity;
@@ -80,11 +92,66 @@ final class PearAssistant {
     private String partial = "";
     private List<AssistantCommands.App> apps;
     private Runnable afterSpeech;
+    private final WakeListener wake;
+    private ParcelFileDescriptor wakeAudio;  // what followed "Hey Siri", for the recognizer
+    private boolean wakeAudioUsed, inFront;
+    private SiriGlow glow;
+    private MediaPlayer player;
+    private float[] envelope;  // the answer's level, every 20 ms
 
     PearAssistant(MainActivity activity) {
         this.activity = activity;
         ui = new Ui(activity);
         link = new AssistantLink(activity);
+        wake = WakeListener.available(activity) ? new WakeListener(activity, this::heard) : null;
+    }
+
+    private boolean siri() {
+        return prefs().getBoolean(SIRI, false);
+    }
+
+    /** The panel is in front (resumed, focused, not a picture in picture): "Hey Siri" is listened for then. */
+    void foreground(boolean front) {
+        inFront = front;
+        updateWake();
+    }
+
+    private void updateWake() {
+        if (wake == null) return;
+        boolean session = dialog != null;
+        if (inFront && prefs().getBoolean(WAKE, false) && (!session || wakeAudio != null)) wake.start();
+        else if (!session || wakeAudio == null) wake.stop();
+    }
+
+    /** "Hey Siri": the assistant, with the recording that goes on after it. */
+    private void heard(ParcelFileDescriptor audio, float score) {
+        if (dialog != null || !inFront) {
+            closeQuietly(audio);
+            wake.resume();
+            return;
+        }
+        wakeAudio = audio;
+        wakeAudioUsed = false;
+        start();
+    }
+
+    private static void closeQuietly(ParcelFileDescriptor p) {
+        if (p != null) try { p.close(); } catch (IOException ignored) { }
+    }
+
+    private void state(int s) {
+        if (orb != null) orb.setState(s);
+        if (glow != null) glow.setState(s);
+    }
+
+    private void level(float l) {
+        if (orb != null) orb.level(l);
+        if (glow != null) glow.level(l);
+    }
+
+    private void beat() {
+        if (orb != null) orb.beat();
+        if (glow != null) glow.beat();
     }
 
     private SharedPreferences prefs() {
@@ -118,9 +185,13 @@ final class PearAssistant {
         final int s = ++session;
         askingLength = false;
         show();
-        sounds.play(AssistantSounds.LISTEN);
-        main.postDelayed(() -> { if (s == session) listen(); }, 230);  // the sound is not heard as speech
+        updateWake();  // started by hand: the recognizer takes the microphone
+        sound(AssistantSounds.LISTEN);
+        // After "Hey Siri" the recording runs on, so listening starts at once; by hand, after
+        // the sound, which is then not heard as speech.
+        main.postDelayed(() -> { if (s == session) listen(); }, wakeAudio != null ? 0 : 230);
         ensureTts();
+        if (siri()) io.execute(this::siriSounds);
         io.execute(() -> {
             List<AssistantCommands.App> list = link.apps();
             main.post(() -> apps = list);
@@ -143,13 +214,21 @@ final class PearAssistant {
             recognizer = null;
         }
         if (tts != null) tts.stop();
+        stopPlayer();
+        if (wakeAudio != null) {
+            closeQuietly(wakeAudio);
+            wakeAudio = null;
+            if (wake != null) wake.resume();
+        }
         final Dialog d = dialog;
         dialog = null;
+        updateWake();
         if (d == null || !d.isShowing()) return;
         if (!animated) {
             d.dismiss();
             return;
         }
+        if (glow != null) glow.leave(() -> { });
         card.animate().cancel();
         card.animate().alpha(0).translationY(ui.dp(48)).scaleX(0.94f).scaleY(0.94f).setDuration(220)
                 .withEndAction(d::dismiss).start();
@@ -157,6 +236,7 @@ final class PearAssistant {
 
     void release() {
         close(false);
+        if (wake != null) wake.stop();
         if (tts != null) tts.shutdown();
         tts = null;
         sounds.release();
@@ -174,16 +254,28 @@ final class PearAssistant {
     }
 
     private void show() {
+        final boolean siri = siri();
         dialog = new Dialog(activity);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         card = new LinearLayout(activity);
         card.setOrientation(LinearLayout.HORIZONTAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
         card.setPadding(ui.dp(8), ui.dp(8), ui.dp(14), ui.dp(8));
-        card.setBackground(ui.sheet(ui.dp(30)));
         card.setElevation(ui.dp(12));
         orb = new AssistantOrb(activity);
-        card.addView(orb, new LinearLayout.LayoutParams(ui.dp(76), ui.dp(76)));
+        glow = null;
+        if (siri) {
+            // Siri mode: the glow round the screen speaks for it; the words on a dark platter.
+            GradientDrawable platter = new GradientDrawable();
+            platter.setColor(0xE6161618);
+            platter.setCornerRadius(ui.dp(26));
+            card.setBackground(platter);
+            card.setPadding(ui.dp(18), ui.dp(14), ui.dp(12), ui.dp(14));
+            card.setClickable(true);
+        } else {
+            card.setBackground(ui.sheet(ui.dp(30)));
+            card.addView(orb, new LinearLayout.LayoutParams(ui.dp(76), ui.dp(76)));
+        }
 
         LinearLayout lines = new LinearLayout(activity);
         lines.setOrientation(LinearLayout.VERTICAL);
@@ -217,25 +309,47 @@ final class PearAssistant {
         FrameLayout holder = new FrameLayout(activity);
         int margin = ui.dp(12);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         lp.setMargins(margin, margin, margin, margin);
+        if (siri) {
+            glow = new SiriGlow(activity);
+            holder.addView(glow, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT));
+            lp.width = Math.min(activity.getResources().getDisplayMetrics().widthPixels - 2 * margin, ui.dp(520));
+            lp.bottomMargin = ui.dp(34);
+            holder.setOnClickListener(v -> {  // a tap beside the words
+                sound(AssistantSounds.CANCEL);
+                close(true);
+            });
+        }
         holder.addView(card, lp);
         dialog.setContentView(holder);
         dialog.setCanceledOnTouchOutside(true);
         dialog.setOnCancelListener(d -> {
-            sounds.play(AssistantSounds.CANCEL);
+            sound(AssistantSounds.CANCEL);
             close(false);
         });
         Window w = dialog.getWindow();
         w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-        w.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        DisplayMetrics dm = activity.getResources().getDisplayMetrics();
-        w.setLayout(Math.min(dm.widthPixels, ui.dp(520)), ViewGroup.LayoutParams.WRAP_CONTENT);
         w.setWindowAnimations(0);
-        WindowManager.LayoutParams a = w.getAttributes();
-        a.y = ui.dp(10);
-        w.setAttributes(a);
+        if (siri) {
+            // The whole screen, edge to edge, without taking the focus: iOS stays immersive
+            // and the panel keeps its window focus (and with it the microphone link).
+            w.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                    | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN);
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            w.setGravity(Gravity.FILL);
+            if (Build.VERSION.SDK_INT >= 28)
+                w.getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+        } else {
+            w.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            DisplayMetrics dm = activity.getResources().getDisplayMetrics();
+            w.setLayout(Math.min(dm.widthPixels, ui.dp(520)), ViewGroup.LayoutParams.WRAP_CONTENT);
+            WindowManager.LayoutParams a = w.getAttributes();
+            a.y = ui.dp(10);
+            w.setAttributes(a);
+        }
         heard.setText("");
         said.setText("");
         dialog.show();
@@ -296,6 +410,12 @@ final class PearAssistant {
         afterSpeech = null;
         if (tts != null) tts.stop();
         if (recognizer != null) recognizer.destroy();
+        if (wakeAudio != null && wakeAudioUsed) {
+            // Listening again ("For how long?"): the recognizer takes the microphone itself.
+            closeQuietly(wakeAudio);
+            wakeAudio = null;
+            updateWake();
+        }
         recognizer = newRecognizer();
         if (recognizer == null) {
             fail(t("This phone has no speech recognizer.", "Ten telefon nie ma rozpoznawania mowy."), null);
@@ -303,7 +423,7 @@ final class PearAssistant {
         }
         partial = "";
         listening = true;
-        orb.setState(AssistantOrb.LISTENING);
+        state(AssistantOrb.LISTENING);
         line(heard, "");
         line(said, askingLength ? t("For how long?", "Na ile?") : t("Listening…", "Słucham…"));
         recognizer.setRecognitionListener(new RecognitionListener() {
@@ -315,7 +435,7 @@ final class PearAssistant {
             @Override public void onEvent(int type, Bundle b) { }
 
             @Override public void onRmsChanged(float db) {
-                if (s == session) orb.level((db + 2) / 12f);
+                if (s == session) level((db + 2) / 12f);
             }
 
             @Override public void onPartialResults(Bundle b) {
@@ -329,7 +449,7 @@ final class PearAssistant {
             @Override public void onEndOfSpeech() {
                 if (s != session) return;
                 listening = false;
-                orb.setState(AssistantOrb.THINKING);
+                state(AssistantOrb.THINKING);
             }
 
             @Override public void onResults(Bundle b) {
@@ -346,6 +466,15 @@ final class PearAssistant {
                 done = true;
                 listening = false;
                 Log.i(TAG, "Assistant: recognizer error " + error);
+                if (wakeAudio != null && wakeAudioUsed && partial.isEmpty() && (error == SpeechRecognizer.ERROR_AUDIO
+                        || error == SpeechRecognizer.ERROR_CLIENT || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY)) {
+                    // This recognizer would not read the recording after "Hey Siri": the microphone, then.
+                    closeQuietly(wakeAudio);
+                    wakeAudio = null;
+                    updateWake();
+                    main.postDelayed(() -> { if (s == session) listen(); }, 150);
+                    return;
+                }
                 if ((error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
                         && !partial.isEmpty()) {
                     handle(partial);
@@ -366,7 +495,19 @@ final class PearAssistant {
 
             @Override public void onLanguageDetection(Bundle b) { }
         });
-        recognizer.startListening(request());
+        Intent req = request();
+        if (wakeAudio != null && Build.VERSION.SDK_INT >= 33) {
+            req.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, wakeAudio)
+                    .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
+                    .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+                    .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, WakeListener.RATE);
+            wakeAudioUsed = true;
+        } else if (wakeAudio != null) {
+            closeQuietly(wakeAudio);
+            wakeAudio = null;
+            updateWake();
+        }
+        recognizer.startListening(req);
     }
 
     private static String first(Bundle b) {
@@ -379,7 +520,7 @@ final class PearAssistant {
     private void download() {
         downloaded = true;
         final int s = session;
-        orb.setState(AssistantOrb.THINKING);
+        state(AssistantOrb.THINKING);
         line(said, t("Getting the offline speech model…", "Pobieram model mowy offline…"));
         String missing = t("The offline English speech model is missing. Connect to the internet once and try again.",
                 "Brakuje modelu mowy offline po polsku. Połącz się raz z internetem i spróbuj ponownie.");
@@ -407,7 +548,7 @@ final class PearAssistant {
     private void handle(String text) {
         if (dialog == null) return;
         heard.setText(text);
-        orb.setState(AssistantOrb.THINKING);
+        state(AssistantOrb.THINKING);
         Log.i(TAG, "Assistant heard: " + text);
         if (askingLength) {
             askingLength = false;
@@ -503,16 +644,16 @@ final class PearAssistant {
     }
 
     private void succeed(String reply, String badge) {
-        sounds.play(AssistantSounds.DONE);
-        orb.setState(AssistantOrb.DONE);
+        sound(AssistantSounds.DONE);
+        state(AssistantOrb.DONE);
         if (badge != null) line(heard, badge + "  " + heard.getText());
         say(reply, AssistantOrb.SPEAKING, this::finish);
     }
 
     private void fail(String reply, Runnable after) {
         if (dialog == null) return;
-        sounds.play(AssistantSounds.ERROR);
-        orb.setState(AssistantOrb.ERROR);
+        sound(AssistantSounds.ERROR);
+        state(AssistantOrb.ERROR);
         say(reply, AssistantOrb.ERROR, after != null ? after : this::finish);
     }
 
@@ -537,7 +678,7 @@ final class PearAssistant {
                 @Override public void onError(String id) { main.post(() -> spoken(id)); }
                 @Override public void onStop(String id, boolean interrupted) { }
                 @Override public void onRangeStart(String id, int start, int end, int frame) {
-                    main.post(() -> { if (orb != null) orb.beat(); });
+                    main.post(PearAssistant.this::beat);
                 }
             });
         }));
@@ -564,23 +705,181 @@ final class PearAssistant {
     private void say(String reply, int state, Runnable after) {
         if (dialog == null) return;
         line(said, reply);
-        orb.setState(state);
+        state(state);
         final int s = session;
         afterSpeech = () -> { if (s == session && after != null) after.run(); };
+        String text = reply.replace("“", "").replace("”", "").replace("„", "");
+        if (siri()) sayInIos(text, s);
+        else sayOnAndroid(text, s);
+    }
+
+    private void sayOnAndroid(String text, int s) {
+        if (s != session || afterSpeech == null) return;
         if (!ttsReady || tts == null) {
-            main.postDelayed(afterSpeech, 1600 + 40L * reply.length());
+            main.postDelayed(afterSpeech, 1600 + 40L * text.length());
             return;
         }
         voice(polish() ? new Locale("pl", "PL") : Locale.US);
         Bundle params = new Bundle();
-        tts.speak(reply.replace("“", "").replace("”", "").replace("„", ""), TextToSpeech.QUEUE_FLUSH, params, "pear-" + s);
+        tts.speak(text, TextToSpeech.QUEUE_FLUSH, params, "pear-" + s);
+    }
+
+    // ---- Siri mode: iOS's voice and sounds -------------------------------------------------------
+
+    /** iOS speaks it, in a Siri voice (Polish: iOS's Polish voice), into a WAV played here. */
+    private void sayInIos(String text, int s) {
+        String chosen = prefs().getString(SIRI_VOICE, "");
+        final String voice = polish() ? "pl-PL" : chosen.isEmpty() ? "siri" : chosen;
+        io.execute(() -> {
+            File wav = null;
+            try {
+                AssistantLink.Reply r = link.call("SAY " + voice + " " + text, 20000);
+                if (r.ok) wav = link.guestFile(r.detail.split(" ")[0]);
+                else Log.i(TAG, "Assistant: iOS did not speak: " + r.detail);
+            } catch (IOException e) {
+                Log.i(TAG, "Assistant: iOS did not speak: " + e.getMessage());
+            }
+            final File f = wav;
+            main.post(() -> {
+                if (s != session) {
+                    if (f != null) f.delete();
+                    return;
+                }
+                if (f == null || !play(f, s)) sayOnAndroid(text, s);
+            });
+        });
+    }
+
+    private boolean play(File f, int s) {
+        stopPlayer();
+        try {
+            envelope = envelope(f);
+            MediaPlayer p = new MediaPlayer();
+            p.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
+            p.setDataSource(f.getPath());
+            p.setOnCompletionListener(mp -> { stopPlayer(); f.delete(); spoken("pear-" + s); });
+            p.setOnErrorListener((mp, what, extra) -> { stopPlayer(); f.delete(); spoken("pear-" + s); return true; });
+            p.prepare();
+            p.start();
+            player = p;
+            main.post(new Runnable() {
+                @Override public void run() {
+                    if (player == null || s != session || envelope == null) return;
+                    int i = player.getCurrentPosition() / 20;
+                    level(i < envelope.length ? envelope[i] : 0);
+                    main.postDelayed(this, 33);
+                }
+            });
+            return true;
+        } catch (IOException | RuntimeException e) {
+            Log.w(TAG, "Assistant: cannot play " + f, e);
+            stopPlayer();
+            f.delete();
+            return false;
+        }
+    }
+
+    private void stopPlayer() {
+        MediaPlayer p = player;
+        player = null;
+        if (p != null) p.release();
+    }
+
+    /** A 16-bit WAV's loudness every 20 ms, 0 to 1. */
+    private static float[] envelope(File f) {
+        try (RandomAccessFile in = new RandomAccessFile(f, "r")) {
+            byte[] head = new byte[12];
+            in.readFully(head);
+            int channels = 1, rate = 16000, bits = 16;
+            long data = -1, size = 0;
+            byte[] h = new byte[8];
+            while (in.getFilePointer() + 8 <= in.length()) {
+                in.readFully(h);
+                String id = new String(h, 0, 4, java.nio.charset.StandardCharsets.US_ASCII);
+                long len = (h[4] & 0xff) | (h[5] & 0xff) << 8 | (h[6] & 0xff) << 16 | (long) (h[7] & 0xff) << 24;
+                if (id.equals("fmt ")) {
+                    byte[] fmt = new byte[(int) Math.min(len, 64)];
+                    in.readFully(fmt);
+                    channels = (fmt[2] & 0xff) | (fmt[3] & 0xff) << 8;
+                    rate = (fmt[4] & 0xff) | (fmt[5] & 0xff) << 8 | (fmt[6] & 0xff) << 16;
+                    bits = (fmt[14] & 0xff) | (fmt[15] & 0xff) << 8;
+                    in.seek(in.getFilePointer() - fmt.length + len + (len & 1));
+                } else if (id.equals("data")) {
+                    data = in.getFilePointer();
+                    size = Math.min(len, in.length() - data);
+                    break;
+                } else {
+                    in.seek(in.getFilePointer() + len + (len & 1));
+                }
+            }
+            if (data < 0 || bits != 16 || channels < 1 || rate <= 0) return null;
+            byte[] pcm = new byte[(int) Math.min(size, 8 << 20)];
+            in.seek(data);
+            in.readFully(pcm);
+            int frame = 2 * channels, per = Math.max(1, rate / 50);
+            int n = pcm.length / frame / per;
+            float[] e = new float[n];
+            float max = 1e-6f;
+            for (int i = 0; i < n; i++) {
+                double sum = 0;
+                for (int j = 0; j < per; j++) {
+                    int o = (i * per + j) * frame;
+                    short v = (short) ((pcm[o] & 0xff) | pcm[o + 1] << 8);
+                    sum += (double) v * v;
+                }
+                e[i] = (float) Math.sqrt(sum / per);
+                max = Math.max(max, e[i]);
+            }
+            for (int i = 0; i < n; i++) e[i] = (float) Math.sqrt(e[i] / max);
+            return e;
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** Siri's sounds as WAVs in the root (once; iOS converts its own). */
+    private void siriSounds() {
+        if (link.guestFile(SIRI_DIR + "siri-begin-improved.wav").isFile()) return;
+        try {
+            AssistantLink.Reply r = link.call("SOUNDS", 15000);
+            if (!r.ok) Log.i(TAG, "Assistant: no Siri sounds: " + r.detail);
+        } catch (IOException e) {
+            Log.i(TAG, "Assistant: no Siri sounds: " + e.getMessage());
+        }
+    }
+
+    /** In Siri mode Siri's own sound where iOS has one (none for a failure, as Siri), else Pear's. */
+    private void sound(int which) {
+        if (siri()) {
+            String name = which == AssistantSounds.LISTEN ? "siri-begin-improved"
+                    : which == AssistantSounds.DONE ? "jbl_success_sae"
+                    : which == AssistantSounds.CANCEL ? "dt-cancel" : null;
+            if (name == null) return;
+            File f = link.guestFile(SIRI_DIR + name + ".wav");
+            if (f.isFile()) {
+                try {
+                    MediaPlayer p = new MediaPlayer();
+                    p.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
+                    p.setDataSource(f.getPath());
+                    p.setOnCompletionListener(MediaPlayer::release);
+                    p.prepare();
+                    p.start();
+                    return;
+                } catch (IOException | RuntimeException e) {
+                    Log.w(TAG, "Assistant: cannot play " + f, e);
+                }
+            }
+        }
+        sounds.play(which);
     }
 
     private void spoken(String id) {
         if (!("pear-" + session).equals(id) || afterSpeech == null) return;
         Runnable r = afterSpeech;
         afterSpeech = null;
-        if (orb != null && dialog != null) orb.setState(AssistantOrb.IDLE);
+        if (dialog != null) state(AssistantOrb.IDLE);
         r.run();
     }
 }

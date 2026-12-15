@@ -49,11 +49,11 @@ final class AssistantLink {
         NotRunning() { super("pear-assistantd is not running"); }
     }
 
-    private final File in, out;
+    private final File root, in, out;
     private int next = (int) (System.nanoTime() & 0xffff);
 
     AssistantLink(Context c) {
-        File root = new File(Device.PHONE.home(c), "root");
+        root = new File(Device.PHONE.home(c), "root");
         in = new File(root, IN);
         out = new File(root, OUT);
     }
@@ -139,7 +139,43 @@ final class AssistantLink {
         }
     }
 
+    /** A file iOS names by its path in iOS, where it is on Android. */
+    File guestFile(String iosPath) {
+        return new File(root, iosPath.startsWith("/") ? iosPath.substring(1) : iosPath);
+    }
+
     /** The apps on iOS's Home Screen, as iOS names them, or null where it does not say. */
+    /** A voice iOS can speak with (AVSpeechSynthesisVoice). */
+    static final class Voice {
+        final String id, name, language;
+        final boolean siri;
+
+        Voice(String id, String name, String language) {
+            this.id = id;
+            this.name = name;
+            this.language = language;
+            siri = id.toLowerCase(java.util.Locale.ROOT).contains("siri");
+        }
+    }
+
+    /** iOS's installed voices, or null when it cannot say. */
+    List<Voice> voices() {
+        try {
+            Reply reply = call("VOICES", 6000);
+            if (!reply.ok) return null;
+            List<Voice> voices = new ArrayList<>();
+            for (String line : reply.lines) {
+                if (!line.startsWith("VOICE ")) continue;
+                String[] f = line.substring(6).split("\t");
+                if (f.length >= 3) voices.add(new Voice(f[0], f[1], f[2]));
+            }
+            return voices;
+        } catch (IOException e) {
+            Log.i(TAG, "Assistant: no voice list: " + e.getMessage());
+            return null;
+        }
+    }
+
     List<AssistantCommands.App> apps() {
         try {
             Reply reply = call("APPS", 4000);

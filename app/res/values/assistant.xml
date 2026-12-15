@@ -6,4 +6,12 @@
     <string name="assistant_detail">Timers and apps by voice, offline. Start it from the quick actions, Pear\'s icon (touch and hold), its iOS icon, or Android\'s assistant gesture once Pear is the digital assistant app.</string>
     <string name="assistant_icon">Add its icon to the iOS Home Screen</string>
     <string name="assistant_role">Make it Android\'s assistant (hold the power button)</string>
+    <string name="assistant_siri">Siri mode</string>
+    <string name="assistant_siri_detail">Answers in iOS's own Siri voice, with Siri's sounds and a glow around the screen. Get a Siri voice in iOS first: Settings › Accessibility › Spoken Content › Voices › English › Siri.</string>
+    <string name="assistant_voice">Siri mode\'s voice</string>
+    <string name="assistant_voice_auto">Automatic: a Siri voice when iOS has one</string>
+    <string name="assistant_voice_no_ios">Start iOS first: the voices are iOS\'s own.</string>
+    <string name="assistant_wake">Listen for “Hey Siri”</string>
+    <string name="assistant_wake_detail">While iOS is open in Pear, the microphone stays on (Android shows its dot) and “Hey Siri” starts the assistant. Heard on the phone, nothing leaves it.</string>
+    <string name="assistant_wake_off">Pear needs the microphone to listen.</string>
 </resources>

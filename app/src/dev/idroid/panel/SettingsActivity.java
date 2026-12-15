@@ -410,6 +410,22 @@ public final class SettingsActivity extends Activity {
                                     | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)));
             if (hasAsset("applink/Payload/PearLink.app/PearLink"))
                 row(assistant, getString(R.string.assistant_icon), null, v -> AppLinks.addAssistant(this));
+            android.content.SharedPreferences ap = getSharedPreferences(PearAssistant.PREFS, MODE_PRIVATE);
+            ui.switchRow(assistant, getString(R.string.assistant_siri), getString(R.string.assistant_siri_detail),
+                    ap.getBoolean(PearAssistant.SIRI, false),
+                    (button, checked) -> ap.edit().putBoolean(PearAssistant.SIRI, checked).apply());
+            String voiceName = ap.getString(PearAssistant.SIRI_VOICE_NAME, "");
+            final TextView[] voiceRow = new TextView[1];
+            voiceRow[0] = row(assistant, getString(R.string.assistant_voice),
+                    voiceName.isEmpty() ? getString(R.string.assistant_voice_auto) : voiceName, v -> chooseVoice(ap, voiceRow[0]));
+            if (WakeListener.available(this))
+                ui.switchRow(assistant, getString(R.string.assistant_wake), getString(R.string.assistant_wake_detail),
+                        ap.getBoolean(PearAssistant.WAKE, false), (button, checked) -> {
+                            ap.edit().putBoolean(PearAssistant.WAKE, checked).apply();
+                            if (checked && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                                    != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                                requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, PearAssistant.REQUEST);
+                        });
             row(assistant, getString(R.string.assistant_role), null, v -> {
                 try {
                     startActivity(new android.content.Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS));
@@ -1344,6 +1360,45 @@ public final class SettingsActivity extends Activity {
     }
 
     /** A row of a card: its label, a line under it if given (returned, to change), and a chevron. */
+    /** Siri mode's voice, from those iOS has (Settings › Accessibility › Spoken Content › Voices). */
+    private void chooseVoice(android.content.SharedPreferences ap, TextView row) {
+        AssistantLink link = new AssistantLink(this);
+        new Thread(() -> {
+            java.util.List<AssistantLink.Voice> all = link.voices();
+            runOnUiThread(() -> {
+                if (isFinishing()) return;
+                if (all == null) {
+                    new AlertDialog.Builder(this, R.style.Idroid_Dialog).setTitle(R.string.assistant_voice)
+                            .setMessage(R.string.assistant_voice_no_ios).setPositiveButton(android.R.string.ok, null).show();
+                    return;
+                }
+                java.util.List<AssistantLink.Voice> list = new java.util.ArrayList<>();
+                for (AssistantLink.Voice v : all) if (v.language.startsWith("en") && v.siri) list.add(v);
+                for (AssistantLink.Voice v : all) if (v.language.startsWith("en") && !v.siri) list.add(v);
+                String[] names = new String[list.size() + 1];
+                names[0] = getString(R.string.assistant_voice_auto);
+                for (int i = 0; i < list.size(); i++) {
+                    AssistantLink.Voice v = list.get(i);
+                    names[i + 1] = (v.siri ? "Siri · " : "") + v.name + " (" + v.language + ")";
+                }
+                String current = ap.getString(PearAssistant.SIRI_VOICE, "");
+                int checked = 0;
+                for (int i = 0; i < list.size(); i++) if (list.get(i).id.equals(current)) checked = i + 1;
+                new AlertDialog.Builder(this, R.style.Idroid_Dialog)
+                        .setTitle(R.string.assistant_voice)
+                        .setSingleChoiceItems(names, checked, (dialog, which) -> {
+                            String id = which == 0 ? "" : list.get(which - 1).id;
+                            String name = which == 0 ? "" : names[which];
+                            ap.edit().putString(PearAssistant.SIRI_VOICE, id).putString(PearAssistant.SIRI_VOICE_NAME, name).apply();
+                            if (row != null) row.setText(which == 0 ? getString(R.string.assistant_voice_auto) : name);
+                            dialog.dismiss();
+                        })
+                        .setNegativeButton(android.R.string.cancel, null)
+                        .show();
+            });
+        }, "pear-voices").start();
+    }
+
     private TextView row(LinearLayout group, String label, String detail, View.OnClickListener click) {
         return ui.row(group, label, detail, click);
     }

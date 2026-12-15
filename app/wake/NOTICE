@@ -1,0 +1,11 @@
+wake.bin: Pear Assistant's "Hey Siri" detector, read by app/src/dev/idroid/panel/WakeWord.java.
+
+It holds openWakeWord's feature models (melspectrogram.onnx and embedding_model.onnx from
+https://github.com/dscripka/openWakeWord, release v0.5.1; the embedding re-implements Google's
+speech_embedding, Apache-2.0) and a classifier trained for Pear on synthetic Piper speech and on
+openWakeWord's ACAV100M features (https://huggingface.co/datasets/davidscripka/openwakeword_features).
+
+openWakeWord's pre-trained models and those features are licensed under Creative Commons
+Attribution-NonCommercial-ShareAlike 4.0 (https://creativecommons.org/licenses/by-nc-sa/4.0/),
+and so is this file: it is not under Pear's GPL, and may not be used commercially.
+Nothing of Apple's is in it: it only listens for the phrase.
