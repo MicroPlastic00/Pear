@@ -1,0 +1,13 @@
+data/
+feats/
+models/
+noise/
+oww/
+voices/
+jc/
+*.npz
+*.bin
+*.raw
+*.log
+test_java.txt
+__pycache__/
