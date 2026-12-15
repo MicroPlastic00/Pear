@@ -7,7 +7,7 @@
     <string name="assistant_icon">Add its icon to the iOS Home Screen</string>
     <string name="assistant_role">Make it Android\'s assistant (hold the power button)</string>
     <string name="assistant_siri">Siri mode</string>
-    <string name="assistant_siri_detail">Answers in iOS's own Siri voice, with Siri's sounds and a glow around the screen. Get a Siri voice in iOS first: Settings › Accessibility › Spoken Content › Voices › English › Siri.</string>
+    <string name="assistant_siri_detail">Answers in iOS\'s own Siri voice, with Siri\'s sounds and a glow around the screen. Get a Siri voice in iOS first: Settings › Accessibility › Spoken Content › Voices › English › Siri.</string>
     <string name="assistant_voice">Siri mode\'s voice</string>
     <string name="assistant_voice_auto">Automatic: a Siri voice when iOS has one</string>
     <string name="assistant_voice_no_ios">Start iOS first: the voices are iOS\'s own.</string>
