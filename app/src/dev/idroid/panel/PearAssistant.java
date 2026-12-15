@@ -4,6 +4,7 @@ package dev.idroid.panel;
 import android.Manifest;
 import android.app.Dialog;
 import android.content.ComponentName;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -12,9 +13,14 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
+import android.hardware.camera2.CameraAccessException;
+import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CameraManager;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
+import android.media.AudioManager;
 import android.media.MediaPlayer;
+import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -32,6 +38,7 @@ import android.text.TextUtils;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -44,9 +51,12 @@ import android.widget.TextView;
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.Random;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -98,6 +108,9 @@ final class PearAssistant {
     private SiriGlow glow;
     private MediaPlayer player;
     private float[] envelope;  // the answer's level, every 20 ms
+    private final Random random = new Random();
+    private Boolean torchOn;  // as the camera service last said; null before it has
+    private CameraManager.TorchCallback torchWatch;
 
     PearAssistant(MainActivity activity) {
         this.activity = activity;
@@ -243,6 +256,10 @@ final class PearAssistant {
         tts = null;
         sounds.release();
         io.shutdownNow();
+        if (torchWatch != null) {
+            ((CameraManager) activity.getSystemService(Context.CAMERA_SERVICE)).unregisterTorchCallback(torchWatch);
+            torchWatch = null;
+        }
     }
 
     // ---- The panel ---------------------------------------------------------------------------
@@ -571,9 +588,155 @@ final class PearAssistant {
             case AssistantCommands.OPEN:
                 open(c.app);
                 break;
+            case AssistantCommands.TIME: {
+                String now = android.text.format.DateFormat.getTimeFormat(activity).format(new Date());
+                tell(t("It's " + now + ".", "Jest " + now + "."), "🕘 " + now);
+                break;
+            }
+            case AssistantCommands.DATE: {
+                String today = new SimpleDateFormat(polish() ? "EEEE, d MMMM" : "EEEE, MMMM d",
+                        polish() ? new Locale("pl", "PL") : Locale.US).format(new Date());
+                tell(t("Today is " + today + ".", "Dziś jest " + today + "."), "📅 " + today);
+                break;
+            }
+            case AssistantCommands.BATTERY:
+                battery();
+                break;
+            case AssistantCommands.TORCH:
+                torch(c.arg);
+                break;
+            case AssistantCommands.VOLUME:
+                volume(c.arg, c.seconds);
+                break;
+            case AssistantCommands.MEDIA:
+                music(c.arg);
+                break;
+            case AssistantCommands.MATH:
+            case AssistantCommands.CONVERT:
+                tell(AssistantCommands.answer(c, polish()), AssistantCommands.badge(c, polish()));
+                break;
+            case AssistantCommands.CHAT:
+                tell(AssistantCommands.chat(c.topic, polish(), siri(), random), null);
+                break;
+            case AssistantCommands.CANCEL:
+                sound(AssistantSounds.CANCEL);
+                close(true);
+                break;
             default:
                 fail(text.isEmpty() ? t("I didn't hear anything.", "Nic nie słyszę.")
-                        : t("For now I can set timers and open apps.", "Na razie umiem nastawiać minutnik i otwierać aplikacje."), null);
+                        : t("I didn't get that. Ask me what I can do.", "Tego nie rozumiem. Zapytaj, co umiem."), null);
+        }
+    }
+
+    /** An answer, without the chime an action gets. */
+    private void tell(String reply, String badge) {
+        state(AssistantOrb.DONE);
+        if (badge != null) line(heard, badge + "  " + heard.getText());
+        say(reply, AssistantOrb.SPEAKING, this::finish);
+    }
+
+    private void battery() {
+        BatteryManager bm = (BatteryManager) activity.getSystemService(Context.BATTERY_SERVICE);
+        int pct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+        String reply = t("You're at " + pct + "%.", "Masz " + pct + "% baterii.");
+        if (bm.isCharging()) reply += t(" And charging.", " Ładuje się.");
+        else if (pct <= 20) reply += t(" Might be time for the charger.", " Pora na ładowarkę.");
+        tell(reply, "🔋 " + pct + "%");
+    }
+
+    /** The back camera's flash as a torch (no permission needed; not while a camera is open). */
+    private void torch(int want) {
+        CameraManager cm = (CameraManager) activity.getSystemService(Context.CAMERA_SERVICE);
+        try {
+            String id = null;
+            for (String camera : cm.getCameraIdList()) {
+                CameraCharacteristics ch = cm.getCameraCharacteristics(camera);
+                Integer facing = ch.get(CameraCharacteristics.LENS_FACING);
+                if (!Boolean.TRUE.equals(ch.get(CameraCharacteristics.FLASH_INFO_AVAILABLE))) continue;
+                if (id == null || (facing != null && facing == CameraCharacteristics.LENS_FACING_BACK)) id = camera;
+            }
+            if (id == null) {
+                fail(t("This phone has no flashlight I can use.", "Ten telefon nie ma latarki, której mogę użyć."), null);
+                return;
+            }
+            if (torchWatch == null) {
+                torchWatch = new CameraManager.TorchCallback() {
+                    @Override public void onTorchModeChanged(String camera, boolean enabled) { torchOn = enabled; }
+                };
+                cm.registerTorchCallback(torchWatch, main);
+            }
+            boolean on = want == AssistantCommands.ON
+                    || (want == AssistantCommands.TOGGLE && !Boolean.TRUE.equals(torchOn));
+            cm.setTorchMode(id, on);
+            torchOn = on;
+            succeed(on ? t("Flashlight on.", "Latarka włączona.") : t("Flashlight off.", "Latarka wyłączona."),
+                    on ? "🔦" : null);
+        } catch (CameraAccessException | IllegalArgumentException | SecurityException e) {
+            Log.w(TAG, "Assistant: flashlight", e);
+            fail(t("The camera is busy, so the flashlight can't go on.", "Aparat jest zajęty, więc latarka nie zadziała."), null);
+        }
+    }
+
+    /** The media volume, Android's and with it iOS's sound. */
+    private void volume(int how, int percent) {
+        AudioManager am = (AudioManager) activity.getSystemService(Context.AUDIO_SERVICE);
+        int stream = AudioManager.STREAM_MUSIC, max = am.getStreamMaxVolume(stream), now = am.getStreamVolume(stream);
+        int step = Math.max(1, Math.round(max * 0.15f));
+        String reply;
+        try {
+            switch (how) {
+                case AssistantCommands.UP:
+                    am.setStreamVolume(stream, Math.min(max, now + step), AudioManager.FLAG_SHOW_UI);
+                    reply = t("Turned it up.", "Głośniej.");
+                    break;
+                case AssistantCommands.DOWN:
+                    am.setStreamVolume(stream, Math.max(0, now - step), AudioManager.FLAG_SHOW_UI);
+                    reply = t("Turned it down.", "Ciszej.");
+                    break;
+                case AssistantCommands.MUTE:
+                    am.adjustStreamVolume(stream, AudioManager.ADJUST_MUTE, AudioManager.FLAG_SHOW_UI);
+                    reply = t("Muted.", "Wyciszone.");
+                    break;
+                case AssistantCommands.UNMUTE:
+                    am.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, AudioManager.FLAG_SHOW_UI);
+                    reply = t("Sound's back on.", "Dźwięk włączony.");
+                    break;
+                default:
+                    am.setStreamVolume(stream, Math.round(max * percent / 100f), AudioManager.FLAG_SHOW_UI);
+                    reply = t("Volume at " + percent + "%.", "Głośność: " + percent + "%.");
+            }
+        } catch (SecurityException e) {
+            Log.w(TAG, "Assistant: volume", e);
+            fail(t("Android won't let me change the volume right now.", "Android nie pozwala teraz zmienić głośności."), null);
+            return;
+        }
+        int level = Math.round(100f * am.getStreamVolume(stream) / Math.max(1, max));
+        succeed(reply, (how == AssistantCommands.MUTE ? "🔇 " : "🔊 ") + (how == AssistantCommands.MUTE ? "" : level + "%"));
+    }
+
+    /**
+     * Play, pause, next, previous: a media key, as headphones send it, to whatever plays on
+     * Android. Pausing goes first; the rest wait until the answer is said, not to talk over it.
+     */
+    private void music(int what) {
+        final int code = what == AssistantCommands.PLAY ? KeyEvent.KEYCODE_MEDIA_PLAY
+                : what == AssistantCommands.PAUSE ? KeyEvent.KEYCODE_MEDIA_PAUSE
+                : what == AssistantCommands.NEXT ? KeyEvent.KEYCODE_MEDIA_NEXT : KeyEvent.KEYCODE_MEDIA_PREVIOUS;
+        final AudioManager am = (AudioManager) activity.getSystemService(Context.AUDIO_SERVICE);
+        Runnable press = () -> {
+            am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, code));
+            am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, code));
+        };
+        String reply = what == AssistantCommands.PLAY ? t("Playing.", "Gram.")
+                : what == AssistantCommands.PAUSE ? t("Paused.", "Pauza.")
+                : what == AssistantCommands.NEXT ? t("Next one.", "Następny.") : t("Going back.", "Poprzedni.");
+        sound(AssistantSounds.DONE);
+        state(AssistantOrb.DONE);
+        if (what == AssistantCommands.PAUSE) {
+            press.run();
+            say(reply, AssistantOrb.SPEAKING, this::finish);
+        } else {
+            say(reply, AssistantOrb.SPEAKING, () -> { press.run(); finish(); });
         }
     }
 

@@ -11,6 +11,19 @@ understanding models are Apple's and not on the device. Pear Assistant is its ow
 - "Open Calculator", "otwórz Pogodę", "launch App Store", "start Discord": the app, by the name
   under its icon (iOS's list), or by its Polish name for iOS's own apps.
 - "Set a timer" with no length: it asks "For how long?" and listens again.
+- "What time is it", "jaki dziś dzień", "how much battery do I have": the answer, said and
+  shown as a chip.
+- "Turn on the flashlight", "wyłącz latarkę": the back camera's flash, as a torch (it can't while
+  a camera is open, iOS's Camera included).
+- "Louder", "przycisz", "volume to 50%", "wycisz": the media volume, Android's and iOS's sound.
+- "Next song", "pauza", "puść muzykę": a media key, as headphones send it, to what plays on
+  Android (Spotify and the like). Play, next and previous wait until the answer is said.
+- "What's 15 times 23", "pierwiastek z 144", "20% of 150": a sum, said and shown.
+- "10 miles in kilometers", "ile stóp ma mila", "30 stopni Celsjusza w Fahrenheitach": length,
+  mass, volume, speed, temperature and time conversions, with Polish's plural forms.
+- "Tell me a joke", "kim jesteś", "dzięki", "dobranoc", "flip a coin", "co umiesz": small talk,
+  its own lines (in Siri mode it says that Pear borrows Siri's voice).
+- "Never mind", "anuluj": it goes away.
 
 English and Polish: the chip on the panel switches; the default follows Android's language.
 
