@@ -39,9 +39,13 @@ J = np.loadtxt(f"{HERE}/test_java.txt", ndmin=2)
 emb = feat.embeddings(feat.mel_stream(audio))
 w = feat.windows(emb).reshape(-1, 1536).astype(np.float64)
 h = w
-for j in range(3):
+layers = len([k for k in clf.files if k.startswith("w")])
+for j in range(layers):
     h = h @ clf[f"w{j}"].T.astype(np.float64) + clf[f"b{j}"]
-    h = np.maximum(h, 0) if j < 2 else 1 / (1 + np.exp(-h))
+    if f"g{j}" in clf.files:  # LayerNorm, before the activation
+        mu = h.mean(1, keepdims=True)
+        h = (h - mu) / np.sqrt(((h - mu) ** 2).mean(1, keepdims=True) + 1e-5) * clf[f"g{j}"] + clf[f"be{j}"]
+    h = np.maximum(h, 0) if j < layers - 1 else 1 / (1 + np.exp(-h))
 py = h[:, 0]
 n = min(len(J), len(emb))
 print("embeddings", len(emb), "java lines", len(J), "max |emb diff|", np.abs(J[:n, 1:] - emb[:n]).max())

@@ -426,6 +426,10 @@ public final class SettingsActivity extends Activity {
                                     != android.content.pm.PackageManager.PERMISSION_GRANTED)
                                 requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, PearAssistant.REQUEST);
                         });
+            if (WakeListener.available(this))
+                ui.switchRow(assistant, getString(R.string.assistant_wake_sensitive), getString(R.string.assistant_wake_sensitive_detail),
+                        ap.getBoolean(PearAssistant.WAKE_SENSITIVE, false),
+                        (button, checked) -> ap.edit().putBoolean(PearAssistant.WAKE_SENSITIVE, checked).apply());
             row(assistant, getString(R.string.assistant_role), null, v -> {
                 try {
                     startActivity(new android.content.Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS));

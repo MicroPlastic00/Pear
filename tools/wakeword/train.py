@@ -329,5 +329,107 @@ def train():
     print("saved", out)
 
 
+def train3():
+    """v3, openWakeWord's shape: 1536 -> L -> LayerNorm -> ReLU -> L -> LayerNorm -> ReLU -> 1,
+    batches of ~1024 real-world negatives (ACAV slices and hard windows mined from the whole set,
+    oww/hard_*.f16) beside own negatives and positives, the negatives' weight ramped high."""
+    import torch
+    torch.set_num_threads(int(os.environ.get("PEARWAKE_THREADS", 4)))
+    steps = int(os.environ.get("STEPS", 40000))
+    wmax = float(os.environ.get("WNEG", 500))
+    L = int(os.environ.get("LAYER", 32))
+    P = np.load(f"{HERE}/feats/pos_en.npz"), np.load(f"{HERE}/feats/pos_pl.npz")
+    PX = np.concatenate([p["x"] for p in P])
+    PH = np.concatenate([p["held"] for p in P])
+    PM = np.concatenate([P[0]["mix"], P[1]["mix"] + 10 ** 6])
+    del P
+    NX, NH = [], []
+    for f in sorted(glob.glob(f"{HERE}/feats/neg_*.npz")):
+        d = np.load(f)
+        NX.append(d["x"])
+        NH.append(d["held"])
+    NX, NH = np.concatenate(NX), np.concatenate(NH)
+    A = acav()
+    AH = np.zeros(len(A), bool)
+    AH[::20] = True
+    hard = [np.fromfile(f, np.float16).reshape(-1, 16, 96) for f in sorted(glob.glob(f"{HERE}/oww/hard_*.f16"))]
+    HX = np.concatenate(hard) if hard else np.zeros((0, 16, 96), np.float16)
+    print(f"positives {len(PX)}, own negatives {len(NX)}, acav {len(A)}, hard {len(HX)}", flush=True)
+    pi, ni, ai = np.where(~PH)[0], np.where(~NH)[0], np.where(~AH)[0]
+    T = lambda a, idx: torch.from_numpy(np.asarray(a[np.sort(idx)], np.float32))
+
+    m = torch.nn.Sequential(torch.nn.Flatten(), torch.nn.Linear(1536, L), torch.nn.LayerNorm(L), torch.nn.ReLU(),
+                            torch.nn.Linear(L, L), torch.nn.LayerNorm(L), torch.nn.ReLU(), torch.nn.Linear(L, 1))
+    opt = torch.optim.Adam(m.parameters(), lr=1e-4 * 10)
+
+    def score(x, idx=None):
+        m.eval()
+        out = []
+        n = len(x) if idx is None else len(idx)
+        with torch.no_grad():
+            for i in range(0, n, 16384):
+                xb = x[i:i + 16384] if idx is None else x[idx[i:i + 16384]]
+                out.append(torch.sigmoid(m(torch.from_numpy(np.asarray(xb, np.float32)))).squeeze(1).numpy())
+        m.train()
+        return np.concatenate(out) if out else np.zeros(0)
+
+    vs = val_stream()
+    half = len(vs) // 2
+
+    def stream_scores():
+        return np.concatenate([score(feat.windows(vs[i:i + 50015])) for i in range(0, len(vs) - 15, 50000)])
+
+    bp, bo, ba = 128, 128, 1024
+    best = None
+    for step in range(steps):
+        nh = ba // 4 if len(HX) else 0
+        parts = [T(PX, RNG.choice(pi, bp)), T(NX, RNG.choice(ni, bo)), T(A, RNG.choice(ai, ba - nh))]
+        if nh:
+            parts.append(T(HX, RNG.integers(0, len(HX), nh)))
+        xb = torch.cat(parts)
+        yb = torch.cat([torch.ones(bp), torch.zeros(bo + ba)])
+        wneg = 1 + (wmax - 1) * min(1, step / (steps * 0.4))
+        w = torch.cat([torch.ones(bp), torch.full((bo + ba,), wneg)])
+        loss = torch.nn.functional.binary_cross_entropy_with_logits(m(xb).squeeze(1), yb, weight=w)
+        opt.zero_grad()
+        loss.backward()
+        opt.step()
+        for g in opt.param_groups:
+            g["lr"] = 1e-3 * (min(1, step / 1000)) * 0.5 * (1 + np.cos(np.pi * step / steps))
+        if (step + 1) % 5000 == 0 or step == steps - 1:
+            st = stream_scores()
+            fa = fires(st[:half], 0.5) / (half * 0.08 / 3600)
+            sp = score(PX, np.where(PH)[0])
+            mixes = PM[PH]
+            u = np.unique(mixes)
+            rec = np.mean([fires(sp[mixes == k], 0.5) > 0 for k in u])
+            print(f"step {step + 1} loss {loss.item():.4f} wneg {wneg:.0f}  t=0.5: heard {rec:.3f}, "
+                  f"false accepts (first half of stream) {fa:.2f}/h", flush=True)
+            sd = {k: v.detach().clone() for k, v in m.state_dict().items()}
+            if step + 1 >= steps * 0.5 and (best is None or rec - 0.05 * fa > best[0]):
+                best = (rec - 0.05 * fa, step + 1, sd)
+    if best:
+        m.load_state_dict(best[2])
+        print(f"kept the checkpoint of step {best[1]}")
+    sp = score(PX, np.where(PH)[0])
+    mixes = PM[PH]
+    u = np.unique(mixes)
+    sn = score(NX, np.where(NH)[0])
+    st = stream_scores()
+    h2 = (len(st) - half) * 0.08 / 3600
+    print(f"held out: {len(u)} utterances; second half of the stream {h2:.1f} h (not used to choose)")
+    for t in (0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95):
+        heard = np.mean([fires(sp[mixes == k], t) > 0 for k in u])
+        fa = fires(st[half:], t)
+        print(f"t={t:.2f}  heard {heard:.3f}  own neg over {(sn >= t).mean() * 100:.3f}%  "
+              f"false accepts {fa} = {fa / h2:.2f}/h", flush=True)
+    sd = {k: v.numpy() for k, v in m.state_dict().items()}
+    out = os.environ.get("OUT", "classifier.npz")
+    np.savez(f"{HERE}/{out}", w0=sd["1.weight"], b0=sd["1.bias"], g0=sd["2.weight"], be0=sd["2.bias"],
+             w1=sd["4.weight"], b1=sd["4.bias"], g1=sd["5.weight"], be1=sd["5.bias"],
+             w2=sd["7.weight"], b2=sd["7.bias"])
+    print("saved", out)
+
+
 if __name__ == "__main__":
-    {"feats": feats, "train": train}[sys.argv[1]](*sys.argv[2:])
+    {"feats": feats, "train": train, "train3": train3}[sys.argv[1]](*sys.argv[2:])

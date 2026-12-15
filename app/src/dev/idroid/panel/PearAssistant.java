@@ -70,7 +70,7 @@ import java.util.concurrent.Executors;
 final class PearAssistant {
     static final String ACTION = "dev.idroid.panel.ASSISTANT";
     static final int REQUEST = 397;  // RECORD_AUDIO (MicLink's is 396)
-    static final String PREFS = "assistant", SIRI = "siri", WAKE = "wake", SIRI_VOICE = "siri_voice", SIRI_VOICE_NAME = "siri_voice_name";
+    static final String PREFS = "assistant", SIRI = "siri", WAKE = "wake", WAKE_SENSITIVE = "wake_sensitive", SIRI_VOICE = "siri_voice", SIRI_VOICE_NAME = "siri_voice_name";
     private static final String TAG = "Pear", LANGUAGE = "language";
     private static final String SIRI_DIR = "/private/var/pear-siri/";
     private static final String GOOGLE_SPEECH = "com.google.android.tts";
@@ -119,6 +119,8 @@ final class PearAssistant {
     private void updateWake() {
         if (wake == null) return;
         boolean session = dialog != null;
+        // tools/wakeword: at 0.8 about 0.4 false accepts an hour on openWakeWord's validation audio
+        wake.setThreshold(prefs().getBoolean(WAKE_SENSITIVE, false) ? 0.5f : 0.8f);
         if (inFront && prefs().getBoolean(WAKE, false) && (!session || wakeAudio != null)) wake.start();
         else if (!session || wakeAudio == null) wake.stop();
     }
