@@ -90,6 +90,11 @@ final class WakeListener {
         detecting = true;
     }
 
+    /** The request is over: the recognizer reads to the end of the recording and answers. */
+    void endCommand() {
+        closeCommand();
+    }
+
     private void closeCommand() {
         ParcelFileDescriptor p = command;
         command = null;

@@ -18,6 +18,8 @@
 //
 // Speech and sounds are files under /private/var/pear-siri that Pear plays on Android: the
 // voices and sounds are this iOS's own, used where they are, never copied out of the firmware.
+// iOS's voices speak in an extension, which launchd never starts for root ("extensions cannot
+// run as root"): a copy of this program that is mobile's does the speaking (`say`, below).
 //
 // Timers are the Clock's own (MobileTimer's MTTimerManager, served by mobiletimerd), so they
 // show in the Clock app and ring as its timers do. Siri is not used.
@@ -26,14 +28,23 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <grp.h>
+#include <math.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <signal.h>
+#include <spawn.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
+
+extern char **environ;
 
 static const char *kIn = "/private/var/pear-assist-in", *kOut = "/private/var/pear-assist-out";
 static const char *kLog = "/private/var/pear-assistantd.log";
+static const char *kSelf = "/usr/libexec/pear-assistantd";  // assistantJob in tools/fwprep
+static const uid_t kMobile = 501;
 static int answers = -1;
 
 @interface LSApplicationWorkspace : NSObject
@@ -246,7 +257,6 @@ static NSString *startTimer(NSString *arg) {
 // ---- Speech and sounds (Siri mode) ---------------------------------------------------------
 
 static NSString *const kSiriDir = @"/private/var/pear-siri";
-static AVSpeechSynthesizer *synth;  // kept: it renders while the request waits
 
 static void siriDir(void) {
   [[NSFileManager defaultManager] createDirectoryAtPath:kSiriDir withIntermediateDirectories:YES
@@ -290,46 +300,158 @@ static AVSpeechSynthesisVoice *pickVoice(NSString *want) {
   return [AVSpeechSynthesisVoice voiceWithLanguage:want];
 }
 
+static BOOL writeAll(int fd, const void *p, size_t n) {
+  const uint8_t *b = p;
+  while (n > 0) {
+    ssize_t w = write(fd, b, n);
+    if (w < 0) {
+      if (errno == EINTR) continue;
+      return NO;
+    }
+    b += w;
+    n -= (size_t)w;
+  }
+  return YES;
+}
+
+// `pear-assistantd say <voice id> <text>`, started by say() below as root: becomes mobile, has
+// iOS speak the text and writes "PCM <rate> <channels>" and a line's end, then the samples
+// (16-bit, interleaved) to its standard output; "ERR <why>" instead where it cannot.
+static int speakAsMobile(const char *voiceId, const char *utf8) {
+  @autoreleasepool {
+    signal(SIGPIPE, SIG_IGN);
+    gid_t g = kMobile;
+    if (setgroups(1, &g) != 0 || setgid(kMobile) != 0 || setuid(kMobile) != 0) {
+      dprintf(1, "ERR cannot become mobile: %s\n", strerror(errno));
+      return 1;
+    }
+    setenv("HOME", "/private/var/mobile", 1);
+    setenv("TMPDIR", "/private/var/tmp/", 1);
+    AVSpeechSynthesisVoice *voice = [AVSpeechSynthesisVoice voiceWithIdentifier:@(voiceId)];
+    if (!voice) {
+      dprintf(1, "ERR no voice %s\n", voiceId);
+      return 1;
+    }
+    AVSpeechSynthesizer *synth = [[AVSpeechSynthesizer alloc] init];
+    AVSpeechUtterance *u = [AVSpeechUtterance speechUtteranceWithString:@(utf8)];
+    u.voice = voice;
+    __block BOOL header = NO;
+    __block int status = 1;
+    [synth writeUtterance:u toBufferCallback:^(AVAudioBuffer *buffer) {
+      if (status != 1) return;
+      AVAudioPCMBuffer *pcm = [buffer isKindOfClass:[AVAudioPCMBuffer class]] ? (AVAudioPCMBuffer *)buffer : nil;
+      AVAudioFrameCount n = pcm ? pcm.frameLength : 0;
+      if (n == 0) {  // a buffer with no frames: the end
+        if (!header) dprintf(1, "ERR nothing spoken\n");
+        status = header ? 0 : 3;
+        CFRunLoopStop(CFRunLoopGetMain());
+        return;
+      }
+      AVAudioChannelCount ch = pcm.format.channelCount;
+      BOOL inter = pcm.format.isInterleaved;
+      if (!header) {
+        dprintf(1, "PCM %d %u\n", (int)pcm.format.sampleRate, ch);
+        header = YES;
+      }
+      int16_t *out = malloc((size_t)n * ch * sizeof(int16_t));
+      for (AVAudioFrameCount i = 0; i < n; i++) {
+        for (AVAudioChannelCount c = 0; c < ch; c++) {
+          size_t k = inter ? (size_t)i * ch + c : i;
+          float x = 0;
+          if (pcm.floatChannelData) x = pcm.floatChannelData[inter ? 0 : c][k];
+          else if (pcm.int16ChannelData) x = pcm.int16ChannelData[inter ? 0 : c][k] / 32768.0f;
+          else if (pcm.int32ChannelData) x = pcm.int32ChannelData[inter ? 0 : c][k] / 2147483648.0f;
+          x = x > 1 ? 1 : x < -1 ? -1 : x;
+          out[(size_t)i * ch + c] = (int16_t)lrintf(x * 32767);
+        }
+      }
+      BOOL ok = writeAll(1, out, (size_t)n * ch * sizeof(int16_t));
+      free(out);
+      if (!ok) {
+        status = 4;
+        CFRunLoopStop(CFRunLoopGetMain());
+      }
+    }];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 12 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      if (!header) dprintf(1, "ERR iOS did not speak in 12 s\n");
+      _exit(header ? 0 : 5);
+    });
+    CFRunLoopRun();
+    close(1);  // the daemon reads to the end: no waiting for iOS's teardown
+    _exit(status);
+  }
+}
+
+// A WAV file of the samples a speaking copy wrote: what it said, or why not.
+static NSString *saveSpeech(NSData *all, NSString *path, NSString *vid, int wstatus) {
+  const char *b = all.bytes;
+  const char *nl = all.length ? memchr(b, '\n', MIN(all.length, (NSUInteger)200)) : NULL;
+  NSString *first = nl ? [[NSString alloc] initWithBytes:b length:(NSUInteger)(nl - b) encoding:NSUTF8StringEncoding] : nil;
+  if ([first hasPrefix:@"ERR "]) return first;
+  int rate = 0;
+  unsigned ch = 0;
+  if (!first || sscanf(first.UTF8String, "PCM %d %u", &rate, &ch) != 2 || rate <= 0 || ch == 0 || ch > 8)
+    return [NSString stringWithFormat:@"ERR the speaking copy ended (status %d)", wstatus];
+  NSUInteger off = (NSUInteger)(nl - b) + 1;
+  uint32_t bytes = (uint32_t)((all.length - off) / (2 * ch) * (2 * ch));
+  if (bytes == 0) return @"ERR nothing spoken";
+  struct __attribute__((packed)) {
+    char riff[4]; uint32_t size; char wave[4];
+    char fmt[4]; uint32_t fmtSize; uint16_t format, channels; uint32_t rate, byteRate; uint16_t align, bits;
+    char data[4]; uint32_t dataSize;
+  } h = {{'R','I','F','F'}, 36 + bytes, {'W','A','V','E'}, {'f','m','t',' '}, 16, 1, (uint16_t)ch,
+         (uint32_t)rate, (uint32_t)rate * 2 * ch, (uint16_t)(2 * ch), 16, {'d','a','t','a'}, bytes};
+  NSMutableData *wav = [NSMutableData dataWithBytes:&h length:sizeof h];
+  [wav appendBytes:b + off length:bytes];
+  if (![wav writeToFile:path atomically:YES]) return @"ERR cannot write the WAV";
+  return [NSString stringWithFormat:@"OK %@ %@", path, vid];
+}
+
 static void say(NSString *id_, NSString *want, NSString *text) {
   AVSpeechSynthesisVoice *voice = pickVoice(want);
   if (!voice) { answer(id_, @"ERR no voice"); return; }
-  if (!synth) synth = [[AVSpeechSynthesizer alloc] init];
   siriDir();
   NSString *path = [NSString stringWithFormat:@"%@/say-%@.wav", kSiriDir, id_];
   [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
-  AVSpeechUtterance *u = [AVSpeechUtterance speechUtteranceWithString:text];
-  u.voice = voice;
-  __block AVAudioFile *file = nil;
-  __block BOOL done = NO;
   NSString *vid = voice.identifier;
-  [synth writeUtterance:u toBufferCallback:^(AVAudioBuffer *buffer) {
-    if (done) return;
-    AVAudioPCMBuffer *pcm = [buffer isKindOfClass:[AVAudioPCMBuffer class]] ? (AVAudioPCMBuffer *)buffer : nil;
-    NSError *error = nil;
-    if (pcm && pcm.frameLength > 0) {
-      if (!file) {
-        NSDictionary *wav = @{AVFormatIDKey: @(kAudioFormatLinearPCM), AVSampleRateKey: @(pcm.format.sampleRate),
-                              AVNumberOfChannelsKey: @(pcm.format.channelCount), AVLinearPCMBitDepthKey: @16,
-                              AVLinearPCMIsFloatKey: @NO, AVLinearPCMIsBigEndianKey: @NO};
-        file = [[AVAudioFile alloc] initForWriting:[NSURL fileURLWithPath:path] settings:wav
-                                      commonFormat:pcm.format.commonFormat interleaved:pcm.format.isInterleaved
-                                             error:&error];
-      }
-      if (file && [file writeFromBuffer:pcm error:&error]) return;
-      done = YES;
-      file = nil;
-      logLine([NSString stringWithFormat:@"say %@: %@", vid, error]);
-      dispatch_async(dispatch_get_main_queue(), ^{ answer(id_, [NSString stringWithFormat:@"ERR write: %@", error.localizedDescription]); });
-      return;
+  int fds[2];
+  if (pipe(fds) != 0) { answer(id_, @"ERR pipe"); return; }
+  fcntl(fds[0], F_SETFD, FD_CLOEXEC);
+  fcntl(fds[1], F_SETFD, FD_CLOEXEC);
+  posix_spawn_file_actions_t fa;
+  posix_spawn_file_actions_init(&fa);
+  posix_spawn_file_actions_adddup2(&fa, fds[1], 1);
+  posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
+  char *argv[] = {"pear-assistantd", "say", (char *)vid.UTF8String, (char *)text.UTF8String, NULL};
+  pid_t pid = 0;
+  int e = posix_spawn(&pid, kSelf, &fa, NULL, argv, environ);
+  posix_spawn_file_actions_destroy(&fa);
+  close(fds[1]);
+  if (e != 0) {
+    close(fds[0]);
+    logLine([NSString stringWithFormat:@"say: cannot start the speaking copy: %s", strerror(e)]);
+    answer(id_, [NSString stringWithFormat:@"ERR cannot start the speaking copy: %s", strerror(e)]);
+    return;
+  }
+  int fd = fds[0];
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 14 * NSEC_PER_SEC),
+                   dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ kill(pid, SIGKILL); });
+    NSMutableData *all = [NSMutableData data];
+    uint8_t buf[16384];
+    for (;;) {
+      ssize_t n = read(fd, buf, sizeof buf);
+      if (n < 0 && errno == EINTR) continue;
+      if (n <= 0) break;
+      if (all.length < (64u << 20)) [all appendBytes:buf length:(NSUInteger)n];
     }
-    // A buffer with no frames: the end.
-    done = YES;
-    BOOL any = file != nil;
-    file = nil;  // closes it
-    dispatch_async(dispatch_get_main_queue(), ^{
-      answer(id_, any ? [NSString stringWithFormat:@"OK %@ %@", path, vid] : @"ERR nothing spoken");
-    });
-  }];
+    close(fd);
+    int st = 0;
+    while (waitpid(pid, &st, 0) < 0 && errno == EINTR) { }
+    NSString *result = saveSpeech(all, path, vid, st);
+    if (![result hasPrefix:@"OK "]) logLine([NSString stringWithFormat:@"say %@: %@", vid, result]);
+    dispatch_async(dispatch_get_main_queue(), ^{ answer(id_, result); });
+  });
 }
 
 static NSString *wavOf(NSString *caf, NSString *name) {
@@ -514,7 +636,8 @@ static int openFifo(const char *path) {
   return open(path, O_RDWR | O_CLOEXEC | O_NOFOLLOW);
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+  if (argc == 4 && strcmp(argv[1], "say") == 0) return speakAsMobile(argv[2], argv[3]);
   @autoreleasepool {
     signal(SIGPIPE, SIG_IGN);
     int requests;

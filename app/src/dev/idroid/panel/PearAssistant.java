@@ -110,6 +110,9 @@ final class PearAssistant {
     private float[] envelope;  // the answer's level, every 20 ms
     private final Random random = new Random();
     private Boolean torchOn;  // as the camera service last said; null before it has
+    private Runnable endRecording, noAnswer;  // after "Hey Siri": see listen()
+    private static final java.util.regex.Pattern WAKE_ONLY =
+            java.util.regex.Pattern.compile("(?i)\\s*(hey|hi|hej)?[\\s,]*siri[\\s.,!?]*");
     private CameraManager.TorchCallback torchWatch;
 
     PearAssistant(MainActivity activity) {
@@ -435,6 +438,8 @@ final class PearAssistant {
             wakeAudio = null;
             updateWake();
         }
+        main.removeCallbacks(endRecording);
+        main.removeCallbacks(noAnswer);
         recognizer = newRecognizer();
         if (recognizer == null) {
             fail(t("This phone has no speech recognizer.", "Ten telefon nie ma rozpoznawania mowy."), null);
@@ -445,11 +450,48 @@ final class PearAssistant {
         state(AssistantOrb.LISTENING);
         line(heard, "");
         line(said, askingLength ? t("For how long?", "Na ile?") : t("Listening…", "Słucham…"));
+        // After "Hey Siri" the recognizer reads the recording that went on, and Google's on-device
+        // one then listens continuously: it reports no results until the recording ends, or by
+        // segments when asked to. So the request's end is decided here: a pause after words
+        // were heard, or 7 s; then the recording ends, and if no answer follows, the words so far.
+        final boolean piped = wakeAudio != null && Build.VERSION.SDK_INT >= 33;
+        final boolean[] done = {false};
+        final SpeechRecognizer rec = recognizer;
+        noAnswer = () -> {
+            if (s != session || done[0]) return;
+            done[0] = true;
+            listening = false;
+            Log.i(TAG, "Assistant: no result after the recording ended; heard \"" + partial + "\"");
+            rec.cancel();
+            if (!partial.isEmpty()) handle(partial);
+            else fail(t("I didn't hear anything.", "Nic nie słyszę."), null);
+        };
+        endRecording = () -> {
+            if (s != session || done[0]) return;
+            Log.i(TAG, "Assistant: the request is over, ending the recording");
+            if (wake != null) wake.endCommand();
+            state(AssistantOrb.THINKING);
+            main.postDelayed(noAnswer, 2500);
+        };
+        if (piped) main.postDelayed(endRecording, 7000);
         recognizer.setRecognitionListener(new RecognitionListener() {
-            boolean done;
+            /** A result: the request is understood; the recording, if any, stops. */
+            void result(String text) {
+                done[0] = true;
+                listening = false;
+                main.removeCallbacks(endRecording);
+                main.removeCallbacks(noAnswer);
+                if (piped) {
+                    if (wake != null) wake.endCommand();
+                    rec.cancel();
+                }
+                handle(text);
+            }
 
             @Override public void onReadyForSpeech(Bundle b) { }
-            @Override public void onBeginningOfSpeech() { }
+            @Override public void onBeginningOfSpeech() {
+                if (s == session && piped) main.removeCallbacks(endRecording);
+            }
             @Override public void onBufferReceived(byte[] b) { }
             @Override public void onEvent(int type, Bundle b) { }
 
@@ -460,30 +502,57 @@ final class PearAssistant {
             @Override public void onPartialResults(Bundle b) {
                 if (s != session) return;
                 String text = first(b);
-                if (text.isEmpty()) return;
+                if (text.isEmpty() || (piped && WAKE_ONLY.matcher(text).matches())) return;
+                if (piped && partial.isEmpty()) Log.i(TAG, "Assistant: first words \"" + text + "\"");
                 if (partial.isEmpty()) line(heard, text); else heard.setText(text);
                 partial = text;
             }
 
             @Override public void onEndOfSpeech() {
                 if (s != session) return;
+                if (piped) {
+                    // Continuous: it goes on listening. Words heard and a pause: that was it.
+                    Log.i(TAG, "Assistant: end of speech, heard \"" + partial + "\"");
+                    if (!partial.isEmpty()) {
+                        main.removeCallbacks(endRecording);
+                        main.postDelayed(endRecording, 700);
+                    }
+                    return;
+                }
                 listening = false;
                 state(AssistantOrb.THINKING);
             }
 
             @Override public void onResults(Bundle b) {
-                if (s != session || done) return;
-                done = true;
-                listening = false;
+                if (s != session || done[0]) return;
                 // Google's on-device service may end with an empty bundle: its last partial stands.
                 String text = first(b);
-                handle(text.isEmpty() ? partial : text);
+                if (piped) Log.i(TAG, "Assistant: results \"" + text + "\"");
+                if (text.isEmpty() && partial.isEmpty() && piped) return;  // the recording goes on
+                result(text.isEmpty() ? partial : text);
+            }
+
+            @Override public void onSegmentResults(Bundle b) {
+                if (s != session || done[0]) return;
+                String text = first(b);
+                Log.i(TAG, "Assistant: segment \"" + text + "\"");
+                if (text.isEmpty() || WAKE_ONLY.matcher(text).matches()) return;  // "Siri"'s end, or nothing
+                result(text);
+            }
+
+            @Override public void onEndOfSegmentedSession() {
+                if (s != session || done[0]) return;
+                Log.i(TAG, "Assistant: end of the segmented session, heard \"" + partial + "\"");
+                main.removeCallbacks(noAnswer);
+                noAnswer.run();
             }
 
             @Override public void onError(int error) {
-                if (s != session || done) return;
-                done = true;
+                if (s != session || done[0]) return;
+                done[0] = true;
                 listening = false;
+                main.removeCallbacks(endRecording);
+                main.removeCallbacks(noAnswer);
                 Log.i(TAG, "Assistant: recognizer error " + error);
                 if (wakeAudio != null && wakeAudioUsed && partial.isEmpty() && (error == SpeechRecognizer.ERROR_AUDIO
                         || error == SpeechRecognizer.ERROR_CLIENT || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY)) {
@@ -519,7 +588,8 @@ final class PearAssistant {
             req.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, wakeAudio)
                     .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
                     .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
-                    .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, WakeListener.RATE);
+                    .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, WakeListener.RATE)
+                    .putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_AUDIO_SOURCE);
             wakeAudioUsed = true;
         } else if (wakeAudio != null) {
             closeQuietly(wakeAudio);
@@ -898,7 +968,7 @@ final class PearAssistant {
         io.execute(() -> {
             File wav = null;
             try {
-                AssistantLink.Reply r = link.call("SAY " + voice + " " + text, 20000);
+                AssistantLink.Reply r = link.call("SAY " + voice + " " + text, 15000);
                 if (r.ok) wav = link.guestFile(r.detail.split(" ")[0]);
                 else Log.i(TAG, "Assistant: iOS did not speak: " + r.detail);
             } catch (IOException e) {
